@@ -1,22 +1,22 @@
-@'
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+env/
 .pytest_cache/
 .ruff_cache/
 .coverage
 htmlcov/
 
-# Environment variables
-.env
-.env.*
-!.env.example
-
 # Node
 node_modules/
 dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
 
 # IDE
 .vscode/
@@ -25,7 +25,3 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
-
-# Logs
-*.log
-'@ | Set-Content -Encoding utf8 .gitignore
