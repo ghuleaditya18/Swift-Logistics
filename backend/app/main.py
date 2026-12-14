@@ -1,7 +1,18 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Request,
+)
+
+from fastapi.exceptions import RequestValidationError
+
 from fastapi.middleware.cors import CORSMiddleware
+
+from fastapi.responses import JSONResponse
+
+from app.api.auth import router as auth_router
 
 from app.core.database import (
     close_database_connection,
@@ -22,6 +33,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -34,8 +46,77 @@ app.add_middleware(
 )
 
 
+app.include_router(
+    auth_router,
+    prefix="/api/v1",
+)
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(
+    request: Request,
+    exc: HTTPException,
+):
+
+    error_codes = {
+        400: "bad_request",
+        401: "unauthorized",
+        403: "forbidden",
+        404: "not_found",
+        409: "conflict",
+        422: "validation_error",
+        429: "too_many_requests",
+    }
+
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": error_codes.get(
+                    exc.status_code,
+                    "http_error",
+                ),
+                "message": str(exc.detail),
+                "fields": {},
+            }
+        },
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+
+    fields = {}
+
+    for error in exc.errors():
+
+        location = ".".join(
+            str(item)
+            for item in error.get("loc", ())
+            if item != "body"
+        )
+
+        fields[location] = error["msg"]
+
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "validation_error",
+                "message": "Request validation failed.",
+                "fields": fields,
+            }
+        },
+    )
+
+
 @app.get("/", tags=["Health"])
 async def root():
+
     return {
         "message": "Welcome to the Swift Logistics",
         "status": "running",
@@ -44,9 +125,12 @@ async def root():
 
 @app.get("/health", tags=["Health"])
 async def health_check():
+
     try:
         await verify_database_connection()
+
     except Exception as exc:
+
         raise HTTPException(
             status_code=503,
             detail="Database connection failed",

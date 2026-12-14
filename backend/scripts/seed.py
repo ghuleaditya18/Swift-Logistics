@@ -121,7 +121,7 @@ async def seed_database():
 
             existing_admin = await session.scalar(
                 select(User).where(
-                    User.email == "admin@swiftlogistics.local"
+                    User.email == "admin@swiftlogistics.com"
                 )
             )
 
@@ -133,7 +133,7 @@ async def seed_database():
 
             # Admin
             admin = User(
-                email="admin@swiftlogistics.local",
+                email="admin@swiftlogistics.com",
                 password_hash=hash_password(admin_password),
                 role=UserRole.ADMIN,
                 is_active=True,
@@ -141,7 +141,7 @@ async def seed_database():
 
             # Dispatcher
             dispatcher = User(
-                email="dispatcher@swiftlogistics.local",
+                email="dispatcher@swiftlogistics.com",
                 password_hash=hash_password(dispatcher_password),
                 role=UserRole.DISPATCHER,
                 is_active=True,
@@ -157,7 +157,7 @@ async def seed_database():
             for index in range(1, 51):
 
                 driver_user = User(
-                    email=f"driver{index:03d}@swiftlogistics.local",
+                    email=f"driver{index:03d}@swiftlogistics.com",
                     password_hash=hash_password(driver_password),
                     role=UserRole.DRIVER,
                     is_active=True,

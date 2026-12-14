@@ -1,5 +1,7 @@
 from pathlib import Path
+from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -13,6 +15,30 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
+
+    SECRET_KEY: str = Field(min_length=32)
+
+    JWT_ALGORITHM: Literal["HS256"] = "HS256"
+
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
+        default=30,
+        gt=0,
+    )
+
+    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(
+        default=7,
+        gt=0,
+    )
+
+    MAX_LOGIN_ATTEMPTS: int = Field(
+        default=5,
+        gt=0,
+    )
+
+    LOCKOUT_MINUTES: int = Field(
+        default=15,
+        gt=0,
+    )
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
