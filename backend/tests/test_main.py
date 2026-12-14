@@ -9,9 +9,7 @@ def test_root():
     response = client.get("/")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "message": "Welcome to Swift Logistics"
-    }
+    assert response.json() == {"message": "Welcome to Swift Logistics"}
 
 
 def test_health():
