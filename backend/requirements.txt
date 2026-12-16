@@ -7,3 +7,5 @@ pydantic-settings
 python-dotenv
 faker
 pwdlib[argon2]
+email-validator
+PyJWT==2.15.1

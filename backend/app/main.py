@@ -1,10 +1,11 @@
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 
+from app.api.auth import router as auth_router
 from app.database import engine
 
 app = FastAPI(title="Swift Logistics API")
-
+app.include_router(auth_router)
 
 @app.get("/")
 async def root():
