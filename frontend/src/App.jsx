@@ -1,12 +1,14 @@
-import './App.css'
+import { BrowserRouter } from 'react-router-dom'
+import { AuthProvider } from './contexts/AuthContext'
+import { AppRoutes } from './routes/AppRoutes'
 
-function App() {
+export function App() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#111A33]">
-      <h1 className="text-4xl font-bold text-white">
-        Swift Logistics CRM
-      </h1>
-    </div>
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
 
