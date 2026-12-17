@@ -1,0 +1,26 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 90">
+  <title>Swift Logistics</title>
+
+  <g fill="none"
+     stroke="#F5A623"
+     stroke-width="9"
+     stroke-linecap="round">
+
+    <path d="M12 51 C29 28 51 15 79 12"/>
+    <path d="M27 64 C48 43 70 31 99 28"/>
+    <path d="M43 76 C65 57 88 46 116 44"/>
+
+  </g>
+
+  <text
+    x="130"
+    y="62"
+    fill="#FFFFFF"
+    font-family="Arial, Helvetica, sans-serif"
+    font-size="43"
+    font-weight="700"
+    font-style="italic"
+    letter-spacing="-1.5">
+    Swift Logistics
+  </text>
+</svg>

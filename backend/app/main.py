@@ -14,6 +14,8 @@ from fastapi.responses import JSONResponse
 
 from app.api.auth import router as auth_router
 
+from app.api.users import router as users_router
+
 from app.core.database import (
     close_database_connection,
     verify_database_connection,
@@ -48,6 +50,11 @@ app.add_middleware(
 
 app.include_router(
     auth_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    users_router,
     prefix="/api/v1",
 )
 

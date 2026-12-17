@@ -1,12 +1,55 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import DashboardPage from "./pages/DashboardPage";
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
+
+import Users from "./pages/users/Users";
+import Dashboard from "./pages/dashboard/Dashboard";
+import AppLayout from "./components/layout/AppLayout";
+import DialogTest from "./pages/dashboard/DialogTest";
+
+function ModulePlaceholder() {
+  const location = useLocation();
+
+  const title = location.pathname
+    .split("/")
+    .filter(Boolean)
+    .pop()
+    ?.replace(/-/g, " ");
+
+  const pageTitle = title
+    ? title.replace(/\b\w/g, (char) => char.toUpperCase())
+    : "Module";
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-8">
+      <h2 className="text-xl font-bold text-[#111A33]">{pageTitle}</h2>
+
+      <p className="mt-2 text-sm text-slate-500">
+        This module is scheduled for implementation.
+      </p>
+    </section>
+  );
+}
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<DashboardPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route element={<AppLayout role="admin" userName="Admin Preview" />}>
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+
+          <Route path="/dashboard" element={<Dashboard />} />
+
+          <Route path="/users" element={<Users />} />
+
+          <Route path="*" element={<ModulePlaceholder />} />
+
+          <Route path="/dialog-test" element={<DialogTest />} />
+        </Route>
       </Routes>
     </BrowserRouter>
   );
