@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -7,6 +7,7 @@ from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.settings import SettingsResponse, SettingsUpdate
 from app.services import settings_service
+from app.services.audit_service import extract_request_metadata
 
 
 router = APIRouter(
@@ -34,11 +35,15 @@ async def get_settings(
 )
 async def update_settings(
     payload: SettingsUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(admin_required),
 ):
+    ip_address, request_id = extract_request_metadata(request)
     return await settings_service.update_settings(
         db=db,
         payload=payload,
         actor=current_user,
+        ip_address=ip_address,
+        request_id=request_id,
     )

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -14,6 +14,7 @@ from app.schemas.users import (
     UserUpdate,
 )
 from app.services import users_service
+from app.services.audit_service import extract_request_metadata
 
 router = APIRouter(
     prefix="/users",
@@ -63,12 +64,17 @@ async def get_users(
 )
 async def create_user(
     payload: UserCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(admin_required),
 ):
+    ip_address, request_id = extract_request_metadata(request)
     return await users_service.create_user(
         db=db,
         payload=payload,
+        actor=current_user,
+        ip_address=ip_address,
+        request_id=request_id,
     )
 
 
@@ -84,6 +90,7 @@ async def create_user(
 async def update_user(
     user_id: UUID,
     payload: UserUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(admin_required),
 ):
@@ -104,10 +111,14 @@ async def update_user(
                 detail="You cannot remove your own administrator role.",
             )
 
+    ip_address, request_id = extract_request_metadata(request)
     return await users_service.update_user(
         db=db,
         user_id=user_id,
         payload=payload,
+        actor=current_user,
+        ip_address=ip_address,
+        request_id=request_id,
     )
 
 
@@ -121,6 +132,7 @@ async def update_user(
 )
 async def deactivate_user(
     user_id: UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(admin_required),
 ):
@@ -131,9 +143,13 @@ async def deactivate_user(
             detail="You cannot deactivate your own account.",
         )
 
+    ip_address, request_id = extract_request_metadata(request)
     return await users_service.deactivate_user(
         db=db,
         user_id=user_id,
+        actor=current_user,
+        ip_address=ip_address,
+        request_id=request_id,
     )
 
 
@@ -147,6 +163,7 @@ async def deactivate_user(
 )
 async def delete_user(
     user_id: UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(admin_required),
 ):
@@ -157,7 +174,11 @@ async def delete_user(
             detail="You cannot delete your own account.",
         )
 
+    ip_address, request_id = extract_request_metadata(request)
     return await users_service.delete_user(
         db=db,
         user_id=user_id,
+        actor=current_user,
+        ip_address=ip_address,
+        request_id=request_id,
     )

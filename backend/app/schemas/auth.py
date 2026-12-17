@@ -76,6 +76,19 @@ class ChangePasswordRequest(BaseModel):
         return value
 
 
+class UpdateEmailRequest(BaseModel):
+
+    new_email: EmailStr
+    current_password: str = Field(min_length=1)
+
+    @field_validator("new_email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
 class UserResponse(BaseModel):
 
     id: UUID

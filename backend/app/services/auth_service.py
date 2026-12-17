@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, status
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -16,6 +17,7 @@ from app.core.security import (
 
 from app.models.user import User
 from app.models.refresh_token import RefreshToken
+from app.services.audit_service import record_audit_log
 
 
 def create_token_response(
@@ -254,6 +256,8 @@ async def change_password(
     user: User,
     current_password: str,
     new_password: str,
+    ip_address: str | None = None,
+    request_id: str | None = None,
 ):
 
     if not verify_password(
@@ -288,8 +292,81 @@ async def change_password(
         )
     )
 
+    await record_audit_log(
+        db,
+        actor=user,
+        module="Users",
+        action="PASSWORD_CHANGE",
+        entity_type="user",
+        entity_id=user.id,
+        description=f"Updated account password for {user.email}.",
+        old_values={"credential": "password"},
+        new_values={"credential": "password_updated"},
+        ip_address=ip_address,
+        request_id=request_id,
+    )
+
     await db.commit()
 
     return {
         "message": "Password changed successfully. Please log in again."
     }
+
+
+async def update_email(
+    db: AsyncSession,
+    user: User,
+    new_email: str,
+    current_password: str,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+):
+    if not verify_password(
+        current_password,
+        user.password_hash,
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Current password is incorrect.",
+        )
+
+    normalized = new_email.strip().lower()
+    if normalized == user.email:
+        raise HTTPException(
+            status_code=400,
+            detail="New email must differ from your current email.",
+        )
+
+    old_email = user.email
+    user.email = normalized
+
+    try:
+        await db.flush()
+        await record_audit_log(
+            db,
+            actor=user,
+            module="Users",
+            action="UPDATE",
+            entity_type="user",
+            entity_id=user.id,
+            description=(
+                f"Updated account email from {old_email} to {normalized}."
+            ),
+            old_values={"email": old_email},
+            new_values={"email": normalized},
+            ip_address=ip_address,
+            request_id=request_id,
+        )
+        await db.commit()
+        await db.refresh(user)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email address already exists.",
+        ) from exc
+    except Exception:
+        await db.rollback()
+        raise
+
+    return user

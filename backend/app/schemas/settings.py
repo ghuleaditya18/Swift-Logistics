@@ -99,7 +99,19 @@ class SettingsUpdate(BaseModel):
     notifications_enabled: bool | None = None
     tracking_enabled: bool | None = None
 
-    @field_validator("company_name", "company_address", mode="before")
+    @field_validator("company_name", mode="before")
+    @classmethod
+    def require_company_name_if_present(cls, value):
+        if value is None:
+            raise ValueError("Company name is required.")
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("Company name is required.")
+            return stripped
+        return value
+
+    @field_validator("company_address", mode="before")
     @classmethod
     def normalize_optional_text(cls, value):
         if value is None:

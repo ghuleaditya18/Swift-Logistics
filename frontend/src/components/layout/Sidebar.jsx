@@ -14,6 +14,7 @@ import {
   History,
   Menu,
   X,
+  LogOut,
 } from "lucide-react";
 
 // --------------------------------------------------
@@ -99,8 +100,10 @@ function Sidebar({
   onToggleCollapse,
   mobileOpen,
   onClose,
+  onLogout,
+  loggingOut = false,
 }) {
-  const groups = navigationByRole[role] || navigationByRole.admin;
+  const groups = navigationByRole[role] || [];
   // Always render the expanded drawer content when opened on mobile.
   const isCollapsedView = collapsed && !mobileOpen;
 
@@ -222,6 +225,31 @@ function Sidebar({
           </div>
         ))}
       </nav>
+
+      {onLogout && (
+        <div className="sidebar__footer-actions">
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              onLogout();
+            }}
+            disabled={loggingOut}
+            title={isCollapsedView ? "Logout" : undefined}
+            className="sidebar__logout"
+          >
+            <span className="sidebar__link-icon">
+              <LogOut size={20} strokeWidth={1.8} />
+            </span>
+
+            {!isCollapsedView && (
+              <span className="sidebar__link-label">
+                {loggingOut ? "Logging out..." : "Logout"}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

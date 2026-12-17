@@ -1,10 +1,11 @@
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import uuid
 
 from httpx import ASGITransport, AsyncClient
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -12,7 +13,7 @@ from app.core.config import settings as app_config
 from app.core.database import get_db
 from app.core.security import create_access_token, hash_password
 from app.main import app
-from app.models import AuditLog, Order, Settings, User
+from app.models import AuditLog, Driver, Order, RefreshToken, Settings, User
 from app.models.enums import UserRole
 from app.services.audit_service import record_audit_log
 from app.services.settings_service import AUDITED_SETTINGS_FIELDS
@@ -46,9 +47,12 @@ async def settings_test_env():
     original_settings_snapshot = None
     settings_existed = False
 
-    admin_email = f"settings-admin-{uuid.uuid4().hex[:8]}@example.test"
-    dispatcher_email = f"settings-disp-{uuid.uuid4().hex[:8]}@example.test"
-    driver_email = f"settings-drv-{uuid.uuid4().hex[:8]}@example.test"
+    extra_user_ids: list[uuid.UUID] = []
+    extra_entity_ids: list[uuid.UUID] = []
+
+    admin_email = f"settings-admin-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    dispatcher_email = f"settings-disp-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    driver_email = f"settings-drv-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
 
     try:
         async with SessionLocal() as db:
@@ -113,6 +117,12 @@ async def settings_test_env():
                 "tokens": tokens,
                 "admin_id": admin_id,
                 "admin_email": admin_email,
+                "dispatcher_id": dispatcher_id,
+                "dispatcher_email": dispatcher_email,
+                "driver_id": driver_id,
+                "driver_email": driver_email,
+                "extra_user_ids": extra_user_ids,
+                "extra_entity_ids": extra_entity_ids,
             }
 
     finally:
@@ -120,11 +130,27 @@ async def settings_test_env():
 
         async with SessionLocal() as db:
             user_ids = [
-                uid for uid in (admin_id, dispatcher_id, driver_id) if uid is not None
+                uid
+                for uid in (admin_id, dispatcher_id, driver_id, *extra_user_ids)
+                if uid is not None
             ]
+            entity_ids = [*user_ids, *extra_entity_ids]
             if user_ids:
                 await db.execute(
-                    delete(AuditLog).where(AuditLog.user_id.in_(user_ids))
+                    delete(AuditLog).where(
+                        or_(
+                            AuditLog.user_id.in_(user_ids),
+                            AuditLog.entity_id.in_(entity_ids),
+                        )
+                    )
+                )
+                await db.execute(
+                    delete(RefreshToken).where(
+                        RefreshToken.user_id.in_(user_ids)
+                    )
+                )
+                await db.execute(
+                    delete(Driver).where(Driver.user_id.in_(user_ids))
                 )
                 await db.execute(
                     delete(User).where(User.id.in_(user_ids))
@@ -414,3 +440,470 @@ async def test_audit_log_permissions_pagination_and_secret_filtering(settings_te
     assert logged_new == {"email": "safe@swiftlogistics.com"}
     for forbidden_key in ("password", "password_hash", "refresh_token", "access_token"):
         assert forbidden_key not in logged_new
+
+
+@pytest.mark.asyncio
+async def test_admin_update_own_email_and_audit_summary(settings_test_env):
+    client = settings_test_env["client"]
+    tokens = settings_test_env["tokens"]
+    admin_id = settings_test_env["admin_id"]
+    old_email = settings_test_env["admin_email"]
+
+    # Wrong current password is rejected.
+    bad_pwd = await client.patch(
+        "/api/v1/auth/me/email",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "new_email": f"updated-{uuid.uuid4().hex[:8]}@swiftlogistics.com",
+            "current_password": "WrongPassword123!",
+        },
+    )
+    assert bad_pwd.status_code == 400
+
+    # Valid update persists new email and records audit entry.
+    new_email = f"updated-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    ok_res = await client.patch(
+        "/api/v1/auth/me/email",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "new_email": new_email,
+            "current_password": TEST_PASSWORD,
+        },
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["email"] == new_email
+
+    # Audit log returns summary counters and filters by user_id and days.
+    audit_res = await client.get(
+        f"/api/v1/audit-logs?user_id={admin_id}&days=30",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert audit_res.status_code == 200
+    body = audit_res.json()
+    assert body["summary"]["total_activities"] >= 1
+    assert body["summary"]["user_actions"] >= 1
+    assert any(
+        item["old_values"] == {"email": old_email}
+        and item["new_values"] == {"email": new_email}
+        and item["module"] == "Users"
+        for item in body["items"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_settings_audit_metadata_and_user_action_classification(
+    settings_test_env,
+):
+    client = settings_test_env["client"]
+    tokens = settings_test_env["tokens"]
+    admin_id = settings_test_env["admin_id"]
+    admin_email = settings_test_env["admin_email"]
+
+    # Reject blank company_name and record no audit entry.
+    bad_company = await client.put(
+        "/api/v1/settings",
+        headers=_auth_header(tokens["admin"]),
+        json={"company_name": "   "},
+    )
+    assert bad_company.status_code == 422
+
+    before_summary = (
+        await client.get(
+            "/api/v1/audit-logs",
+            headers=_auth_header(tokens["admin"]),
+        )
+    ).json()["summary"]
+
+    res = await client.put(
+        "/api/v1/settings",
+        headers={
+            **_auth_header(tokens["admin"]),
+            "X-Request-Id": "req-settings-day5",
+        },
+        json={"company_address": "Hinjewadi Phase 2, Pune"},
+    )
+    assert res.status_code == 200
+
+    audit_body = (
+        await client.get(
+            f"/api/v1/audit-logs?module=Settings&user_id={admin_id}",
+            headers=_auth_header(tokens["admin"]),
+        )
+    ).json()
+
+    after_summary = audit_body["summary"]
+    assert after_summary["user_actions"] == before_summary["user_actions"] + 1
+    assert after_summary["system_events"] == before_summary["system_events"]
+
+    matching = [
+        item for item in audit_body["items"] if item["user_id"] == str(admin_id)
+    ]
+    assert len(matching) == 1
+    entry = matching[0]
+    assert entry["actor_email"] == admin_email
+    assert entry["actor_role"] == "admin"
+    assert entry["module"] == "Settings"
+    assert entry["action"] == "UPDATE"
+    assert entry["request_id"] == "req-settings-day5"
+    assert "company_address" in entry["new_values"]
+    assert entry["description"]
+
+
+@pytest.mark.asyncio
+async def test_user_management_operations_are_audited(settings_test_env):
+    client = settings_test_env["client"]
+    tokens = settings_test_env["tokens"]
+    admin_id = settings_test_env["admin_id"]
+    admin_email = settings_test_env["admin_email"]
+    extra_user_ids = settings_test_env["extra_user_ids"]
+
+    disp_email = f"audit-disp-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    create_disp = await client.post(
+        "/api/v1/users",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "email": disp_email,
+            "password": "DispatcherPass123!",
+            "role": "dispatcher",
+            "is_active": True,
+        },
+    )
+    assert create_disp.status_code == 201
+    disp_id = uuid.UUID(create_disp.json()["id"])
+    extra_user_ids.append(disp_id)
+
+    driver_email = f"audit-drv-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    create_drv = await client.post(
+        "/api/v1/users",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "email": driver_email,
+            "password": "DriverPass123!",
+            "role": "driver",
+            "is_active": True,
+            "driver_details": {
+                "licence_no": "MH12-2026-9988",
+                "vehicle_type": "van",
+                "vehicle_no": "MH12AB1234",
+            },
+        },
+    )
+    assert create_drv.status_code == 201
+    drv_id = uuid.UUID(create_drv.json()["id"])
+    extra_user_ids.append(drv_id)
+
+    # Update driver vehicle details and verify Drivers module audit.
+    drv_upd = await client.patch(
+        f"/api/v1/users/{drv_id}",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "driver_details": {
+                "licence_no": "MH12-2026-9988",
+                "vehicle_type": "truck",
+                "vehicle_no": "MH12TR9999",
+            }
+        },
+    )
+    assert drv_upd.status_code == 200
+
+    drivers_audit = await client.get(
+        f"/api/v1/audit-logs?module=Drivers&user_id={admin_id}&page_size=50",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert drivers_audit.status_code == 200
+    driver_items = [
+        row
+        for row in drivers_audit.json()["items"]
+        if driver_email in (row.get("description") or "")
+    ]
+    assert len(driver_items) >= 2
+    assert {row["action"] for row in driver_items} >= {"CREATE", "UPDATE"}
+    for row in driver_items:
+        assert row["module"] == "Drivers"
+        assert row["entity_type"] == "driver"
+        assert row["actor_email"] == admin_email
+
+    # Duplicate email failure rolls back without leaving CREATE audit row.
+    dup_res = await client.post(
+        "/api/v1/users",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "email": disp_email,
+            "password": "DispatcherPass123!",
+            "role": "dispatcher",
+        },
+    )
+    assert dup_res.status_code == 409
+
+    # Update email & role on dispatcher.
+    new_disp_email = f"audit-disp-new-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    upd_res = await client.patch(
+        f"/api/v1/users/{disp_id}",
+        headers=_auth_header(tokens["admin"]),
+        json={"email": new_disp_email},
+    )
+    assert upd_res.status_code == 200
+
+    # Deactivate then activate user.
+    deact_res = await client.patch(
+        f"/api/v1/users/{disp_id}/deactivate",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert deact_res.status_code == 200
+
+    act_res = await client.patch(
+        f"/api/v1/users/{disp_id}",
+        headers=_auth_header(tokens["admin"]),
+        json={"is_active": True},
+    )
+    assert act_res.status_code == 200
+
+    audit_res = await client.get(
+        f"/api/v1/audit-logs?module=Users&user_id={admin_id}&page_size=50",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert audit_res.status_code == 200
+    items = audit_res.json()["items"]
+
+    disp_items = [row for row in items if row["entity_id"] == str(disp_id)]
+    actions = {row["action"] for row in disp_items}
+    assert {"CREATE", "UPDATE", "DEACTIVATE", "ACTIVATE"}.issubset(actions)
+
+    for row in disp_items:
+        assert row["actor_email"] == admin_email
+        assert row["module"] == "Users"
+        if row["new_values"]:
+            assert "password" not in row["new_values"]
+            assert "password_hash" not in row["new_values"]
+
+
+@pytest.mark.asyncio
+async def test_security_events_audit_filters_and_immutability(
+    settings_test_env,
+):
+    client = settings_test_env["client"]
+    tokens = settings_test_env["tokens"]
+    admin_id = settings_test_env["admin_id"]
+    extra_user_ids = settings_test_env["extra_user_ids"]
+
+    before_summary = (
+        await client.get(
+            "/api/v1/audit-logs",
+            headers=_auth_header(tokens["admin"]),
+        )
+    ).json()["summary"]
+
+    # Unauthorized role still receives 403.
+    denied_res = await client.get(
+        "/api/v1/audit-logs",
+        headers=_auth_header(tokens["dispatcher"]),
+    )
+    assert denied_res.status_code == 403
+
+    # Create disposable user to exercise password change audit safely.
+    sec_email = f"sec-user-{uuid.uuid4().hex[:8]}@swiftlogistics.com"
+    create_sec = await client.post(
+        "/api/v1/users",
+        headers=_auth_header(tokens["admin"]),
+        json={
+            "email": sec_email,
+            "password": "InitialPassword123!",
+            "role": "dispatcher",
+        },
+    )
+    assert create_sec.status_code == 201
+    sec_id = uuid.UUID(create_sec.json()["id"])
+    extra_user_ids.append(sec_id)
+
+    login_ok = await client.post(
+        "/api/v1/auth/login",
+        json={"email": sec_email, "password": "InitialPassword123!"},
+    )
+    assert login_ok.status_code == 200
+    sec_tokens = login_ok.json()
+
+    pwd_change = await client.post(
+        "/api/v1/auth/change-password",
+        headers=_auth_header(sec_tokens["access_token"]),
+        json={
+            "current_password": "InitialPassword123!",
+            "new_password": "UpdatedPassword456!",
+        },
+    )
+    assert pwd_change.status_code == 200
+
+    # Filter by Users module & date range; Authentication module is not emitted.
+    today_str = datetime.now(timezone.utc).date().isoformat()
+    sec_logs = await client.get(
+        f"/api/v1/audit-logs?module=Users"
+        f"&from_date={today_str}&to_date={today_str}&page=1&page_size=50",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert sec_logs.status_code == 200
+    sec_body = sec_logs.json()
+
+    after_summary = sec_body["summary"]
+    assert (
+        after_summary["security_events"]
+        == before_summary["security_events"] + 1
+    )
+    assert after_summary["total_activities"] >= (
+        after_summary["user_actions"]
+        + after_summary["system_events"]
+        + after_summary["security_events"]
+    )
+    assert all(
+        row["module"] != "Authentication" for row in sec_body["items"]
+    )
+
+    # Search filter finds password change event without exposing passwords.
+    search_res = await client.get(
+        f"/api/v1/audit-logs?search={sec_email}&action=PASSWORD_CHANGE",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert search_res.status_code == 200
+    search_items = search_res.json()["items"]
+    assert len(search_items) == 1
+    assert search_items[0]["module"] == "Users"
+    assert "InitialPassword123!" not in str(search_items[0])
+    assert "UpdatedPassword456!" not in str(search_items[0])
+
+    # Future date window excludes today's records cleanly.
+    tomorrow = (
+        datetime.now(timezone.utc).date() + timedelta(days=2)
+    ).isoformat()
+    future_res = await client.get(
+        f"/api/v1/audit-logs?from_date={tomorrow}&user_id={admin_id}",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert future_res.status_code == 200
+    assert future_res.json()["total"] == 0
+
+    # Audit log immutability: edit/delete HTTP methods are not permitted.
+    sample_id = search_items[0]["id"]
+    del_res = await client.delete(
+        f"/api/v1/audit-logs/{sample_id}",
+        headers=_auth_header(tokens["admin"]),
+    )
+    assert del_res.status_code in (404, 405)
+
+    put_res = await client.put(
+        f"/api/v1/audit-logs/{sample_id}",
+        headers=_auth_header(tokens["admin"]),
+        json={"description": "tamper"},
+    )
+    assert put_res.status_code in (404, 405)
+
+
+@pytest.mark.asyncio
+async def test_auth_integration_roles_refresh_inactive_and_users_api(
+    settings_test_env,
+):
+    client = settings_test_env["client"]
+    admin_email = settings_test_env["admin_email"]
+    dispatcher_email = settings_test_env["dispatcher_email"]
+    dispatcher_id = settings_test_env["dispatcher_id"]
+    driver_email = settings_test_env["driver_email"]
+
+    # Invalid credentials return 401 with standard error envelope.
+    bad_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": admin_email, "password": "WrongPassword123!"},
+    )
+    assert bad_login.status_code == 401
+    assert bad_login.json()["error"]["code"] == "unauthorized"
+
+    # Admin, Dispatcher, and Driver logins + /auth/me identity check.
+    role_tokens = {}
+    for expected_role, email in (
+        ("admin", admin_email),
+        ("dispatcher", dispatcher_email),
+        ("driver", driver_email),
+    ):
+        login_res = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": TEST_PASSWORD},
+        )
+        assert login_res.status_code == 200
+        token_pair = login_res.json()
+        assert token_pair["token_type"] == "bearer"
+        role_tokens[expected_role] = token_pair
+
+        me_res = await client.get(
+            "/api/v1/auth/me",
+            headers=_auth_header(token_pair["access_token"]),
+        )
+        assert me_res.status_code == 200
+        me_body = me_res.json()
+        assert me_body["email"] == email
+        assert me_body["role"] == expected_role
+        assert "password" not in me_body
+        assert "password_hash" not in me_body
+
+    # Refresh token rotation & reuse rejection.
+    old_refresh = role_tokens["admin"]["refresh_token"]
+    refresh_res = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": old_refresh},
+    )
+    assert refresh_res.status_code == 200
+    rotated_pair = refresh_res.json()
+    assert rotated_pair["refresh_token"] != old_refresh
+
+    reuse_res = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": old_refresh},
+    )
+    assert reuse_res.status_code == 401
+
+    # Logout revokes refresh token cleanly.
+    logout_res = await client.post(
+        "/api/v1/auth/logout",
+        headers=_auth_header(role_tokens["driver"]["access_token"]),
+        json={"refresh_token": role_tokens["driver"]["refresh_token"]},
+    )
+    assert logout_res.status_code == 200
+    post_logout_refresh = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": role_tokens["driver"]["refresh_token"]},
+    )
+    assert post_logout_refresh.status_code == 401
+
+    # Users API: Admin allowed with search/filter/pagination, others get 403.
+    users_res = await client.get(
+        f"/api/v1/users?search={dispatcher_email}&role=dispatcher"
+        "&is_active=true&page=1&page_size=10",
+        headers=_auth_header(rotated_pair["access_token"]),
+    )
+    assert users_res.status_code == 200
+    users_payload = users_res.json()
+    assert users_payload["total"] >= 1
+    assert any(
+        item["email"] == dispatcher_email for item in users_payload["items"]
+    )
+
+    for non_admin in ("dispatcher", "driver"):
+        forbidden_users = await client.get(
+            "/api/v1/users",
+            headers=_auth_header(role_tokens[non_admin]["access_token"]),
+        )
+        assert forbidden_users.status_code == 403
+
+    # Deactivating dispatcher blocks login and existing access token.
+    deact_res = await client.patch(
+        f"/api/v1/users/{dispatcher_id}/deactivate",
+        headers=_auth_header(rotated_pair["access_token"]),
+    )
+    assert deact_res.status_code == 200
+
+    inactive_me = await client.get(
+        "/api/v1/auth/me",
+        headers=_auth_header(role_tokens["dispatcher"]["access_token"]),
+    )
+    assert inactive_me.status_code == 401
+
+    inactive_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": dispatcher_email, "password": TEST_PASSWORD},
+    )
+    assert inactive_login.status_code == 403

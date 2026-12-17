@@ -6,6 +6,13 @@ import {
   RefreshCw,
   ChevronLeft,
   ChevronRight,
+  ListChecks,
+  UserCheck,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Users as UsersIcon,
+  Package,
+  Truck,
 } from "lucide-react";
 
 import DataTable from "../../components/common/DataTable";
@@ -19,17 +26,28 @@ import { getAuditLogs } from "../../api/auditLog";
 
 const PAGE_SIZE = 20;
 
-const ACTION_OPTIONS = [
-  { value: "CREATE", label: "CREATE" },
-  { value: "UPDATE", label: "UPDATE" },
-  { value: "DELETE", label: "DELETE" },
+const MODULE_OPTIONS = [
+  { value: "Settings", label: "Settings" },
+  { value: "Users", label: "Users" },
+  { value: "Orders", label: "Orders" },
+  { value: "Drivers", label: "Drivers" },
 ];
 
-const ENTITY_OPTIONS = [
-  { value: "settings", label: "Settings" },
-  { value: "users", label: "Users" },
-  { value: "orders", label: "Orders" },
-  { value: "drivers", label: "Drivers" },
+const ACTION_OPTIONS = [
+  { value: "CREATE", label: "Create" },
+  { value: "UPDATE", label: "Update" },
+  { value: "ACTIVATE", label: "Activate" },
+  { value: "DEACTIVATE", label: "Deactivate" },
+  { value: "DELETE", label: "Delete" },
+  { value: "PASSWORD_CHANGE", label: "Password Change" },
+];
+
+const DATE_RANGE_OPTIONS = [
+  { value: "", label: "All Time" },
+  { value: "7", label: "Last 7 Days" },
+  { value: "30", label: "Last 30 Days" },
+  { value: "90", label: "Last 90 Days" },
+  { value: "custom", label: "Custom Range" },
 ];
 
 // --------------------------------------------------
@@ -94,26 +112,45 @@ function formatValue(value) {
   return String(value);
 }
 
-function summarizeValues(values) {
-  if (!values || typeof values !== "object") {
-    return "—";
+function buildActivityDetails(log) {
+  if (log?.description) {
+    return log.description;
   }
 
-  const entries = Object.entries(values);
-  if (entries.length === 0) {
-    return "—";
+  const keys = Object.keys(log?.new_values || {});
+  if (keys.length === 0) {
+    return "No field changes recorded";
   }
 
-  const preview = entries
-    .slice(0, 2)
-    .map(([key, val]) => `${formatFieldLabel(key)}: ${formatValue(val)}`)
-    .join(", ");
-
-  if (entries.length > 2) {
-    return `${preview} (+${entries.length - 2} more)`;
+  if (log.entity_type === "auth") {
+    return "Security event recorded";
   }
 
-  return preview;
+  if (keys.length === 1) {
+    const key = keys[0];
+    const oldVal = formatValue(log.old_values?.[key]);
+    const newVal = formatValue(log.new_values?.[key]);
+    if (log.old_values) {
+      return `${formatFieldLabel(key)}: ${oldVal} → ${newVal}`;
+    }
+    return `Set ${formatFieldLabel(key)} to ${newVal}`;
+  }
+
+  const labels = keys.slice(0, 3).map((key) => formatFieldLabel(key));
+  const suffix = keys.length > 3 ? ` (+${keys.length - 3} more)` : "";
+  const verb =
+    log.action === "CREATE"
+      ? "Created with"
+      : log.action === "DELETE"
+        ? "Removed"
+        : "Updated";
+
+  return `${verb} ${labels.join(", ")}${suffix}`;
+}
+
+function getUserInitials(email) {
+  if (!email) return "SY";
+  return email.slice(0, 2).toUpperCase();
 }
 
 function getPageNumbers(currentPage, totalPages) {
@@ -145,25 +182,114 @@ function getPageNumbers(currentPage, totalPages) {
 }
 
 // --------------------------------------------------
-// BADGES
+// UI BADGES & SUMMARY CARDS
 // --------------------------------------------------
+
+function SummaryCard({
+  title,
+  value,
+  icon: Icon,
+  cardClass,
+  iconClass,
+}) {
+  return (
+    <div
+      className={`flex items-center gap-3.5 rounded-xl border px-4 py-3.5 shadow-2xs transition-shadow hover:shadow-xs ${cardClass}`}
+    >
+      <div
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white ${iconClass}`}
+      >
+        <Icon size={20} strokeWidth={2} />
+      </div>
+
+      <div className="min-w-0">
+        <h3 className="text-2xl font-bold leading-tight tracking-tight text-[#111A33]">
+          {value ?? 0}
+        </h3>
+        <p className="truncate text-xs font-medium text-slate-600">{title}</p>
+      </div>
+    </div>
+  );
+}
+
+function ModuleBadge({ moduleName, entityType }) {
+  const rawKey = (moduleName || entityType || "").toLowerCase();
+  const normalizedKey =
+    rawKey === "setting"
+      ? "settings"
+      : rawKey === "user"
+        ? "users"
+        : rawKey === "driver"
+          ? "drivers"
+          : rawKey === "order"
+            ? "orders"
+            : rawKey;
+
+  const config = {
+    settings: {
+      label: "Settings",
+      className: "bg-purple-50 text-purple-700 border-purple-200/70",
+      Icon: SettingsIcon,
+    },
+    users: {
+      label: "Users",
+      className: "bg-blue-50 text-[#3144D3] border-blue-200/70",
+      Icon: UsersIcon,
+    },
+    orders: {
+      label: "Orders",
+      className: "bg-amber-50 text-amber-700 border-amber-200/70",
+      Icon: Package,
+    },
+    drivers: {
+      label: "Drivers",
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200/70",
+      Icon: Truck,
+    },
+  };
+
+  const entry = config[normalizedKey] || {
+    label: formatFieldLabel(rawKey || "system"),
+    className: "bg-slate-100 text-slate-700 border-slate-200",
+    Icon: ListChecks,
+  };
+  const Icon = entry.Icon;
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${entry.className}`}
+    >
+      <Icon size={12} />
+      {entry.label}
+    </span>
+  );
+}
 
 function ActionBadge({ action }) {
   const normalized = (action || "").toUpperCase();
+  const label = normalized ? formatFieldLabel(normalized.toLowerCase()) : "Action";
 
   const styles = {
-    CREATE: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    UPDATE: "border-blue-200 bg-blue-50 text-[#3144D3]",
-    DELETE: "border-red-200 bg-red-50 text-red-700",
+    CREATE: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
+    ACTIVATE: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
+    LOGIN: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
+    UPDATE: "border-blue-200/70 bg-blue-50 text-[#3144D3]",
+    LOGOUT: "border-slate-200 bg-slate-100 text-slate-700",
+    PASSWORD_CHANGE: "border-indigo-200/70 bg-indigo-50 text-indigo-700",
+    DEACTIVATE: "border-amber-200/70 bg-amber-50 text-amber-700",
+    LOGIN_FAILED: "border-amber-200/70 bg-amber-50 text-amber-700",
+    DELETE: "border-red-200/70 bg-red-50 text-red-700",
+    LOCKOUT: "border-red-200/70 bg-red-50 text-red-700",
+    ACCESS_DENIED: "border-red-200/70 bg-red-50 text-red-700",
   };
 
   return (
     <span
-      className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+      className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
         styles[normalized] || "border-slate-200 bg-slate-100 text-slate-700"
       }`}
     >
-      {normalized || "ACTION"}
+      {label}
     </span>
   );
 }
@@ -176,14 +302,25 @@ function AuditLog() {
   const [logs, setLogs] = useState([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
+  const [summary, setSummary] = useState({
+    total_activities: 0,
+    user_actions: 0,
+    system_events: 0,
+    security_events: 0,
+  });
+  const [userOptions, setUserOptions] = useState([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [moduleFilter, setModuleFilter] = useState("");
+  const [userFilter, setUserFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
-  const [entityFilter, setEntityFilter] = useState("");
+  const [dateRange, setDateRange] = useState("30");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
@@ -207,8 +344,15 @@ function AuditLog() {
     };
 
     if (search) params.search = search;
+    if (moduleFilter) params.module = moduleFilter;
+    if (userFilter) params.user_id = userFilter;
     if (actionFilter) params.action = actionFilter;
-    if (entityFilter) params.entity_type = entityFilter;
+    if (dateRange === "custom") {
+      if (fromDate) params.from_date = fromDate;
+      if (toDate) params.to_date = toDate;
+    } else if (dateRange) {
+      params.days = Number(dateRange);
+    }
 
     const timer = window.setTimeout(() => {
       if (!isCurrent) return;
@@ -222,6 +366,13 @@ function AuditLog() {
           setLogs(response.items || []);
           setTotal(response.total || 0);
           setPages(Math.max(1, response.pages || 1));
+          setSummary({
+            total_activities: response.summary?.total_activities ?? 0,
+            user_actions: response.summary?.user_actions ?? 0,
+            system_events: response.summary?.system_events ?? 0,
+            security_events: response.summary?.security_events ?? 0,
+          });
+          setUserOptions(response.users || []);
         })
         .catch((err) => {
           if (!isCurrent) return;
@@ -238,84 +389,95 @@ function AuditLog() {
       isCurrent = false;
       window.clearTimeout(timer);
     };
-  }, [page, search, actionFilter, entityFilter, reloadKey]);
+  }, [
+    page,
+    search,
+    moduleFilter,
+    userFilter,
+    actionFilter,
+    dateRange,
+    fromDate,
+    toDate,
+    reloadKey,
+  ]);
 
   const resetFilters = () => {
     setSearchInput("");
     setSearch("");
+    setModuleFilter("");
+    setUserFilter("");
     setActionFilter("");
-    setEntityFilter("");
+    setDateRange("");
+    setFromDate("");
+    setToDate("");
     setPage(1);
     setError("");
   };
 
   const columns = [
     {
-      key: "user_email",
-      label: "User",
+      key: "created_at",
+      label: "Date & Time",
       width: "18%",
       render: (value) => (
-        <span className="block whitespace-nowrap font-medium text-[#111A33]">
-          {value || "System"}
-        </span>
-      ),
-    },
-    {
-      key: "action",
-      label: "Action",
-      width: "10%",
-      render: (value) => <ActionBadge action={value} />,
-    },
-    {
-      key: "entity_type",
-      label: "Entity",
-      width: "12%",
-      render: (value) => (
-        <span className="whitespace-nowrap font-medium capitalize text-slate-700">
-          {value || "—"}
-        </span>
-      ),
-    },
-    {
-      key: "old_values",
-      label: "Old Values",
-      width: "21%",
-      render: (value) => (
-        <span
-          title={summarizeValues(value)}
-          className="block max-w-[230px] truncate text-xs text-slate-500"
-        >
-          {summarizeValues(value)}
-        </span>
-      ),
-    },
-    {
-      key: "new_values",
-      label: "New Values",
-      width: "21%",
-      render: (value) => (
-        <span
-          title={summarizeValues(value)}
-          className="block max-w-[230px] truncate text-xs text-[#111A33]"
-        >
-          {summarizeValues(value)}
-        </span>
-      ),
-    },
-    {
-      key: "created_at",
-      label: "Timestamp",
-      width: "12%",
-      render: (value) => (
-        <span className="whitespace-nowrap text-xs text-slate-600">
+        <span className="whitespace-nowrap text-slate-600">
           {formatDateTime(value)}
         </span>
       ),
     },
     {
+      key: "actor_email",
+      label: "User",
+      width: "24%",
+      render: (value, log) => {
+        const email = value || log.user_email;
+        const display = email || "System";
+        return (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#3144D3] text-[11px] font-bold text-white">
+              {getUserInitials(email)}
+            </span>
+            <span className="truncate font-medium text-[#111A33]">
+              {display}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      key: "module",
+      label: "Module",
+      width: "14%",
+      render: (value, log) => (
+        <ModuleBadge moduleName={value} entityType={log.entity_type} />
+      ),
+    },
+    {
+      key: "action",
+      label: "Action",
+      width: "11%",
+      render: (value) => <ActionBadge action={value} />,
+    },
+    {
+      key: "details",
+      label: "Details",
+      width: "26%",
+      render: (_, log) => {
+        const summaryText = buildActivityDetails(log);
+        return (
+          <span
+            title={summaryText}
+            className="block max-w-[280px] truncate text-slate-600"
+          >
+            {summaryText}
+          </span>
+        );
+      },
+    },
+    {
       key: "actions",
       label: "Actions",
-      width: "6%",
+      width: "8%",
       headerClassName: "text-right!",
       cellClassName: "text-right!",
       render: (_, log) => (
@@ -354,12 +516,12 @@ function AuditLog() {
     : [];
 
   return (
-    <div className="w-full space-y-2.5 px-4 py-3 min-[769px]:px-7 min-[769px]:py-3.5">
+    <div className="w-full space-y-3 px-4 py-3 min-[769px]:px-7 min-[769px]:py-3.5">
       {/* TOP SUBTITLE & REFRESH */}
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <p className="min-w-0 text-[13px] text-slate-500 sm:text-sm">
-          Track system configuration, account, and operational changes.
+          Track and monitor system activities and user actions.
         </p>
 
         <Button
@@ -367,11 +529,48 @@ function AuditLog() {
           variant="secondary"
           disabled={loading}
           onClick={() => setReloadKey((previous) => previous + 1)}
-          className="shrink-0 whitespace-nowrap"
+          aria-label="Refresh audit log"
+          title="Refresh"
         >
           <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          Refresh
+          <span>Refresh</span>
         </Button>
+      </div>
+
+      {/* SUMMARY KPI CARDS */}
+
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+        <SummaryCard
+          title="Total Activities"
+          value={summary.total_activities}
+          icon={ListChecks}
+          cardClass="border-[#DCE7FF] bg-[#F0F5FF]"
+          iconClass="bg-[#2563EB]"
+        />
+
+        <SummaryCard
+          title="User Actions"
+          value={summary.user_actions}
+          icon={UserCheck}
+          cardClass="border-[#D1FAE5] bg-[#ECFDF5]"
+          iconClass="bg-[#10B981]"
+        />
+
+        <SummaryCard
+          title="System Events"
+          value={summary.system_events}
+          icon={SettingsIcon}
+          cardClass="border-[#FFEDD5] bg-[#FFF7ED]"
+          iconClass="bg-[#F59E0B]"
+        />
+
+        <SummaryCard
+          title="Security Events"
+          value={summary.security_events}
+          icon={ShieldCheck}
+          cardClass="border-[#EDE9FE] bg-[#F5F3FF]"
+          iconClass="bg-[#8B5CF6]"
+        />
       </div>
 
       {/* ERROR MESSAGE */}
@@ -387,68 +586,131 @@ function AuditLog() {
 
       {/* FILTER TOOLBAR */}
 
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-2.5">
-        <div className="relative flex-1">
-          <Search
-            size={15}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-          />
+      <div className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-2xs">
+        <div className="flex flex-col gap-2 xl:flex-row xl:items-center">
+          <div className="relative flex-1">
+            <Search
+              size={15}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
 
-          <input
-            type="search"
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search by user email, action, or entity..."
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10"
-            aria-label="Search audit log"
-          />
-        </div>
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="Search logs..."
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10"
+              aria-label="Search audit log"
+            />
+          </div>
 
-        <div className="grid grid-cols-2 items-center gap-2 min-[360px]:grid-cols-[1fr_1fr_auto] sm:flex sm:flex-wrap sm:gap-2.5">
-          <select
-            value={actionFilter}
-            onChange={(event) => {
-              setActionFilter(event.target.value);
-              setPage(1);
-            }}
-            className="h-9 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-40"
-            aria-label="Filter by action"
-          >
-            <option value="">All Actions</option>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <select
+              value={moduleFilter}
+              onChange={(event) => {
+                setModuleFilter(event.target.value);
+                setPage(1);
+              }}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+              aria-label="Filter by module"
+            >
+              <option value="">All Modules</option>
+              {MODULE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
 
-            {ACTION_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            <select
+              value={userFilter}
+              onChange={(event) => {
+                setUserFilter(event.target.value);
+                setPage(1);
+              }}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-44"
+              aria-label="Filter by user"
+            >
+              <option value="">All Users</option>
+              {userOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.email}
+                </option>
+              ))}
+            </select>
 
-          <select
-            value={entityFilter}
-            onChange={(event) => {
-              setEntityFilter(event.target.value);
-              setPage(1);
-            }}
-            className="h-9 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-40"
-            aria-label="Filter by entity"
-          >
-            <option value="">All Entities</option>
+            <select
+              value={actionFilter}
+              onChange={(event) => {
+                setActionFilter(event.target.value);
+                setPage(1);
+              }}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-32"
+              aria-label="Filter by action"
+            >
+              <option value="">All Actions</option>
+              {ACTION_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
 
-            {ENTITY_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            <select
+              value={dateRange}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDateRange(next);
+                if (next !== "custom") {
+                  setFromDate("");
+                  setToDate("");
+                }
+                setPage(1);
+              }}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+              aria-label="Filter by date range"
+            >
+              {DATE_RANGE_OPTIONS.map((option) => (
+                <option key={option.value || "all"} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
 
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="col-span-2 flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] font-medium text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3] min-[360px]:col-span-1 sm:px-3.5"
-          >
-            <RotateCcw size={14} />
-            Reset
-          </button>
+            {dateRange === "custom" && (
+              <>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(event) => {
+                    setFromDate(event.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="From date"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+                />
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(event) => {
+                    setToDate(event.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="To date"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+                />
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="col-span-2 flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#3144D3] px-4 text-[13px] font-semibold text-white transition hover:bg-[#2637B8] sm:col-span-1"
+            >
+              <RotateCcw size={14} />
+              Reset
+            </button>
+          </div>
         </div>
       </div>
 
@@ -466,17 +728,14 @@ function AuditLog() {
 
         {/* PAGINATION FOOTER */}
 
-        <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-200 px-3.5 py-2.5 sm:flex-row sm:px-4 sm:py-2">
+        <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-200 px-3.5 py-2.5 sm:flex-row sm:px-4 sm:py-2.5">
           <p className="text-center text-xs text-slate-500 sm:text-left">
             Showing{" "}
             <span className="font-semibold text-[#111A33]">
-              {startRecord} - {endRecord}
+              {startRecord}–{endRecord}
             </span>{" "}
             of <span className="font-semibold text-[#111A33]">{total}</span>{" "}
-            entries{" "}
-            <span className="text-slate-400">
-              · Page {page} of {pages}
-            </span>
+            results
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-1">
@@ -484,10 +743,11 @@ function AuditLog() {
               type="button"
               disabled={page <= 1 || loading}
               onClick={() => setPage((previous) => previous - 1)}
-              className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Previous page"
             >
-              <ChevronLeft size={15} />
+              <ChevronLeft size={14} />
+              <span className="hidden sm:inline">Previous</span>
             </button>
 
             {pageNumbers.map((pageNumber) => {
@@ -515,10 +775,11 @@ function AuditLog() {
               type="button"
               disabled={page >= pages || loading}
               onClick={() => setPage((previous) => previous + 1)}
-              className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Next page"
             >
-              <ChevronRight size={15} />
+              <span className="hidden sm:inline">Next</span>
+              <ChevronRight size={14} />
             </button>
           </div>
         </div>
@@ -549,10 +810,10 @@ function AuditLog() {
             <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs sm:grid-cols-2">
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  User
+                  Audit ID
                 </span>
-                <span className="mt-0.5 block font-semibold text-[#111A33]">
-                  {selectedLog.user_email || "System"}
+                <span className="mt-0.5 block break-all font-mono text-[11px] text-[#111A33]">
+                  {selectedLog.id}
                 </span>
               </div>
 
@@ -567,6 +828,38 @@ function AuditLog() {
 
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
+                  Actor Email
+                </span>
+                <span className="mt-0.5 block font-semibold text-[#111A33]">
+                  {selectedLog.actor_email || selectedLog.user_email || "System"}
+                </span>
+              </div>
+
+              <div>
+                <span className="block font-semibold uppercase tracking-wider text-slate-400">
+                  Actor Role
+                </span>
+                <span className="mt-0.5 block font-medium text-[#111A33]">
+                  {selectedLog.actor_role
+                    ? formatFieldLabel(selectedLog.actor_role)
+                    : "System"}
+                </span>
+              </div>
+
+              <div>
+                <span className="block font-semibold uppercase tracking-wider text-slate-400">
+                  Module
+                </span>
+                <div className="mt-1">
+                  <ModuleBadge
+                    moduleName={selectedLog.module}
+                    entityType={selectedLog.entity_type}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <span className="block font-semibold uppercase tracking-wider text-slate-400">
                   Action
                 </span>
                 <div className="mt-1">
@@ -576,10 +869,37 @@ function AuditLog() {
 
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Entity
+                  Entity Type
                 </span>
-                <span className="mt-0.5 block font-medium capitalize text-[#111A33]">
-                  {selectedLog.entity_type} ({selectedLog.entity_id})
+                <span className="mt-0.5 block font-medium text-[#111A33]">
+                  {formatFieldLabel(selectedLog.entity_type)}
+                </span>
+              </div>
+
+              <div>
+                <span className="block font-semibold uppercase tracking-wider text-slate-400">
+                  Entity ID
+                </span>
+                <span className="mt-0.5 block break-all font-mono text-[11px] text-[#111A33]">
+                  {selectedLog.entity_id}
+                </span>
+              </div>
+
+              <div>
+                <span className="block font-semibold uppercase tracking-wider text-slate-400">
+                  IP Address
+                </span>
+                <span className="mt-0.5 block font-mono text-[11px] text-[#111A33]">
+                  {selectedLog.ip_address || "Unavailable"}
+                </span>
+              </div>
+
+              <div>
+                <span className="block font-semibold uppercase tracking-wider text-slate-400">
+                  Description
+                </span>
+                <span className="mt-0.5 block font-medium text-[#111A33]">
+                  {selectedLog.description || buildActivityDetails(selectedLog)}
                 </span>
               </div>
             </div>
@@ -602,10 +922,10 @@ function AuditLog() {
                           Field
                         </th>
                         <th className="border-b border-slate-200 px-3 py-2">
-                          Old Value
+                          Previous Value
                         </th>
                         <th className="border-b border-slate-200 px-3 py-2">
-                          New Value
+                          Updated Value
                         </th>
                       </tr>
                     </thead>
@@ -628,6 +948,29 @@ function AuditLog() {
                   </table>
                 </div>
               )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <h4 className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Previous JSON
+                </h4>
+                <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
+                  {selectedLog.old_values
+                    ? JSON.stringify(selectedLog.old_values, null, 2)
+                    : "null"}
+                </pre>
+              </div>
+              <div>
+                <h4 className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Updated JSON
+                </h4>
+                <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-[#111A33]">
+                  {selectedLog.new_values
+                    ? JSON.stringify(selectedLog.new_values, null, 2)
+                    : "null"}
+                </pre>
+              </div>
             </div>
           </div>
         )}

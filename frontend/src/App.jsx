@@ -4,14 +4,106 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
+import { ShieldAlert } from "lucide-react";
 
+import { AuthProvider } from "./context/AuthContext.jsx";
+import { getDefaultRouteForRole, useAuth } from "./context/useAuth.js";
+import AppLayout from "./components/layout/AppLayout";
+import Button from "./components/common/Button";
+import Login from "./pages/auth/Login";
+import Dashboard from "./pages/dashboard/Dashboard";
 import Users from "./pages/users/Users";
 import Settings from "./pages/settings/Settings";
 import AuditLog from "./pages/auditLog/AuditLog";
-import Dashboard from "./pages/dashboard/Dashboard";
-import AppLayout from "./components/layout/AppLayout";
 import DialogTest from "./pages/dashboard/DialogTest";
+
+function SessionLoadingScreen() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#F5F7FC] p-6">
+      <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm font-medium text-slate-600 shadow-xs">
+        <span className="data-table__spinner" />
+        <span>Verifying session...</span>
+      </div>
+    </div>
+  );
+}
+
+function AccessDenied() {
+  const navigate = useNavigate();
+  const { role } = useAuth();
+  const fallbackRoute = getDefaultRouteForRole(role);
+
+  return (
+    <section
+      role="alert"
+      className="mx-auto my-8 max-w-lg rounded-xl border border-red-200 bg-white p-6 text-center shadow-xs"
+    >
+      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+        <ShieldAlert size={24} />
+      </div>
+      <h2 className="text-lg font-bold text-[#111A33]">Access Denied</h2>
+      <p className="mt-1.5 text-sm text-slate-500">
+        Your current role ({role || "unknown"}) does not have permission to view
+        this page.
+      </p>
+      <div className="mt-5 flex justify-center">
+        <Button onClick={() => navigate(fallbackRoute, { replace: true })}>
+          Return to Workspace
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function ProtectedRoute({ allowedRoles, children }) {
+  const location = useLocation();
+  const { isAuthenticated, loading, role } = useAuth();
+
+  if (loading) {
+    return <SessionLoadingScreen />;
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (allowedRoles && !allowedRoles.includes(role)) {
+    return <AccessDenied />;
+  }
+
+  return children;
+}
+
+function PublicOnlyLoginRoute() {
+  const { isAuthenticated, loading, role } = useAuth();
+
+  if (loading) {
+    return <SessionLoadingScreen />;
+  }
+
+  if (isAuthenticated) {
+    return <Navigate to={getDefaultRouteForRole(role)} replace />;
+  }
+
+  return <Login />;
+}
+
+function RootRedirect() {
+  const { isAuthenticated, loading, role } = useAuth();
+
+  if (loading) {
+    return <SessionLoadingScreen />;
+  }
+
+  return (
+    <Navigate
+      to={isAuthenticated ? getDefaultRouteForRole(role) : "/login"}
+      replace
+    />
+  );
+}
 
 function ModulePlaceholder() {
   const location = useLocation();
@@ -27,37 +119,161 @@ function ModulePlaceholder() {
     : "Module";
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-8">
-      <h2 className="text-xl font-bold text-[#111A33]">{pageTitle}</h2>
+    <div className="p-4 md:p-7">
+      <section className="rounded-xl border border-slate-200 bg-white p-8">
+        <h2 className="text-xl font-bold text-[#111A33]">{pageTitle}</h2>
 
-      <p className="mt-2 text-sm text-slate-500">
-        This module is scheduled for implementation.
-      </p>
-    </section>
+        <p className="mt-2 text-sm text-slate-500">
+          This module is scheduled for implementation.
+        </p>
+      </section>
+    </div>
   );
 }
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<AppLayout role="admin" userName="Admin Preview" />}>
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<PublicOnlyLoginRoute />} />
+          <Route path="/" element={<RootRedirect />} />
 
-          <Route path="/dashboard" element={<Dashboard />} />
+          <Route
+            element={
+              <ProtectedRoute>
+                <AppLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <Dashboard />
+                </ProtectedRoute>
+              }
+            />
 
-          <Route path="/users" element={<Users />} />
+            <Route
+              path="/orders"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
 
-          <Route path="/settings" element={<Settings />} />
+            <Route
+              path="/live-map"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
 
-          <Route path="/audit-log" element={<AuditLog />} />
+            <Route
+              path="/invoices"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
 
-          <Route path="/dialog-test" element={<DialogTest />} />
+            <Route
+              path="/reports"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
 
-          <Route path="*" element={<ModulePlaceholder />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+            <Route
+              path="/drivers"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/notifications"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/users"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <Users />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/settings"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <Settings />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/audit-log"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <AuditLog />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/audit-logs"
+              element={<Navigate to="/audit-log" replace />}
+            />
+
+            <Route
+              path="/jobs"
+              element={
+                <ProtectedRoute allowedRoles={["driver"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/job-history"
+              element={
+                <ProtectedRoute allowedRoles={["driver"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/location"
+              element={
+                <ProtectedRoute allowedRoles={["driver"]}>
+                  <ModulePlaceholder />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route path="/dialog-test" element={<DialogTest />} />
+            <Route path="*" element={<ModulePlaceholder />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

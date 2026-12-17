@@ -31,9 +31,48 @@ AUDITED_SETTINGS_FIELDS = (
     "tracking_enabled",
 )
 
+FIELD_LABELS = {
+    "company_name": "Company name",
+    "company_email": "Company email",
+    "company_phone": "Company phone",
+    "company_address": "Company address",
+    "currency_code": "Currency",
+    "time_zone": "Timezone",
+    "country_code": "Country code",
+    "base_amount": "Base amount",
+    "rate_per_km": "Rate per km",
+    "free_weight_kg": "Free weight",
+    "rate_per_kg": "Rate per kg",
+    "tax_rate": "Tax rate",
+    "auto_dispatch_enabled": "Automatic dispatch",
+    "notifications_enabled": "Notifications",
+    "tracking_enabled": "Live tracking",
+}
+
 
 def _snapshot_settings(settings_row: Settings) -> dict[str, Any]:
     return {field: getattr(settings_row, field) for field in AUDITED_SETTINGS_FIELDS}
+
+
+def _build_settings_description(
+    old_values: dict[str, Any],
+    new_values: dict[str, Any],
+) -> str:
+    changed = [
+        FIELD_LABELS.get(field, field)
+        for field in AUDITED_SETTINGS_FIELDS
+        if old_values.get(field) != new_values.get(field)
+    ]
+    if not changed:
+        return "Settings updated."
+    if len(changed) == 1:
+        return f"{changed[0]} updated."
+    if len(changed) <= 3:
+        return f"Updated {', '.join(item.lower() for item in changed)}."
+    return (
+        f"Updated {', '.join(item.lower() for item in changed[:3])} "
+        f"(+{len(changed) - 3} more)."
+    )
 
 
 async def _get_singleton_row(
@@ -73,6 +112,8 @@ async def update_settings(
     *,
     payload: SettingsUpdate,
     actor: User,
+    ip_address: str | None = None,
+    request_id: str | None = None,
 ) -> Settings:
     try:
         settings_row = await _get_singleton_row(db, for_update=True)
@@ -107,12 +148,16 @@ async def update_settings(
 
         await record_audit_log(
             db,
-            user_id=actor.id,
+            actor=actor,
+            module="Settings",
             action="UPDATE",
             entity_type="settings",
             entity_id=settings_row.id,
+            description=_build_settings_description(old_values, new_values),
             old_values=old_values,
             new_values=new_values,
+            ip_address=ip_address,
+            request_id=request_id,
         )
 
         await db.commit()

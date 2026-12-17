@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import Sidebar from "./Sidebar";
 import Header from "./Header";
+import { useAuth } from "../../context/useAuth";
 
 import "./layout.css";
 
@@ -22,11 +23,10 @@ const pageTitles = {
   "/location": "Location Sharing",
 };
 
-function AppLayout({
-  role = "admin",
-  userName = "Admin Preview",
-}) {
+function AppLayout() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
 
   // Restore the user's previous sidebar preference.
   const [collapsed, setCollapsed] = useState(() => {
@@ -34,12 +34,13 @@ function AppLayout({
   });
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Save sidebar preference.
   useEffect(() => {
     localStorage.setItem(
       "swift-sidebar-collapsed",
-      String(collapsed)
+      String(collapsed),
     );
   }, [collapsed]);
 
@@ -76,9 +77,19 @@ function AppLayout({
     setCollapsed((previous) => !previous);
   };
 
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   return (
     <div className="app-layout">
-
       {/* Mobile backdrop */}
       {mobileOpen && (
         <button
@@ -90,29 +101,30 @@ function AppLayout({
       )}
 
       <Sidebar
-        role={role}
+        role={user?.role || ""}
         collapsed={collapsed}
         onToggleCollapse={toggleSidebar}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
+        onLogout={handleLogout}
+        loggingOut={loggingOut}
       />
 
       <div className="app-main">
-
         <Header
           title={pageTitle}
           breadcrumb={pageBreadcrumb}
-          userName={userName}
-          role={role}
+          userEmail={user?.email || ""}
+          role={user?.role || ""}
           onMenuClick={() => setMobileOpen(true)}
+          onLogout={handleLogout}
+          loggingOut={loggingOut}
         />
 
         <main className="app-main__content">
           <Outlet />
         </main>
-
       </div>
-
     </div>
   );
 }

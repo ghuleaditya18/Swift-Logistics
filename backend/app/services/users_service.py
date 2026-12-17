@@ -11,6 +11,7 @@ from app.models.driver import Driver
 from app.models.enums import UserRole
 from app.models.refresh_token import RefreshToken
 from app.schemas.users import UserCreate, UserUpdate
+from app.services.audit_service import record_audit_log
 
 
 async def list_users(
@@ -124,6 +125,9 @@ async def revoke_user_refresh_tokens(
 async def create_user(
     db: AsyncSession,
     payload: UserCreate,
+    actor: User | None = None,
+    ip_address: str | None = None,
+    request_id: str | None = None,
 ):
     user = User(
         email=str(payload.email).lower(),
@@ -136,6 +140,16 @@ async def create_user(
 
     try:
         await db.flush()
+
+        audit_values: dict[str, object] = {
+            "email": user.email,
+            "role": user.role.value,
+            "is_active": user.is_active,
+        }
+
+        audit_module = "Users"
+        audit_entity_type = "user"
+        audit_entity_id = user.id
 
         if payload.role == UserRole.DRIVER:
             details = payload.driver_details
@@ -154,6 +168,28 @@ async def create_user(
             )
 
             db.add(driver)
+            await db.flush()
+
+            audit_module = "Drivers"
+            audit_entity_type = "driver"
+            audit_entity_id = driver.id
+            audit_values["licence_no"] = details.licence_no
+            audit_values["vehicle_type"] = details.vehicle_type.value
+            audit_values["vehicle_no"] = details.vehicle_no
+
+        await record_audit_log(
+            db,
+            actor=actor,
+            module=audit_module,
+            action="CREATE",
+            entity_type=audit_entity_type,
+            entity_id=audit_entity_id,
+            description=f"Created {user.role.value} account ({user.email}).",
+            old_values=None,
+            new_values=audit_values,
+            ip_address=ip_address,
+            request_id=request_id,
+        )
 
         await db.commit()
         await db.refresh(user)
@@ -204,6 +240,9 @@ async def update_user(
     db: AsyncSession,
     user_id: UUID,
     payload: UserUpdate,
+    actor: User | None = None,
+    ip_address: str | None = None,
+    request_id: str | None = None,
 ):
     result = await db.execute(
         select(User)
@@ -218,6 +257,20 @@ async def update_user(
             status_code=404,
             detail="User not found.",
         )
+
+    old_driver = await db.scalar(
+        select(Driver).where(Driver.user_id == user.id)
+    )
+
+    old_snapshot: dict[str, object] = {
+        "email": user.email,
+        "role": user.role.value,
+        "is_active": user.is_active,
+    }
+    if old_driver is not None:
+        old_snapshot["licence_no"] = old_driver.licence_no
+        old_snapshot["vehicle_type"] = old_driver.vehicle_type.value
+        old_snapshot["vehicle_no"] = old_driver.vehicle_no
 
     updates = payload.model_dump(exclude_unset=True)
 
@@ -256,15 +309,8 @@ async def update_user(
             user.is_active = updates["is_active"]
 
         # Handle Driver profile.
+        driver = old_driver
         if user.role == UserRole.DRIVER:
-            driver_result = await db.execute(
-                select(Driver).where(
-                    Driver.user_id == user.id
-                )
-            )
-
-            driver = driver_result.scalar_one_or_none()
-
             if driver is None:
                 if driver_details is None:
                     raise HTTPException(
@@ -283,6 +329,7 @@ async def update_user(
                 )
 
                 db.add(driver)
+                await db.flush()
 
             elif driver_details is not None:
                 driver.licence_no = driver_details["licence_no"]
@@ -298,6 +345,57 @@ async def update_user(
                 db,
                 user.id,
             )
+
+        new_snapshot: dict[str, object] = {
+            "email": user.email,
+            "role": user.role.value,
+            "is_active": user.is_active,
+        }
+        if driver is not None and user.role == UserRole.DRIVER:
+            new_snapshot["licence_no"] = driver.licence_no
+            new_snapshot["vehicle_type"] = driver.vehicle_type.value
+            new_snapshot["vehicle_no"] = driver.vehicle_no
+
+        changed_keys = [
+            key
+            for key in set(old_snapshot) | set(new_snapshot)
+            if old_snapshot.get(key) != new_snapshot.get(key)
+        ]
+
+        is_driver_event = (
+            user.role == UserRole.DRIVER
+            or old_snapshot["role"] == UserRole.DRIVER.value
+        )
+        subject_label = "driver" if is_driver_event else "user"
+
+        if changed_keys == ["is_active"]:
+            audit_action = "ACTIVATE" if user.is_active else "DEACTIVATE"
+            audit_desc = (
+                f"Activated {subject_label} {user.email}."
+                if user.is_active
+                else f"Deactivated {subject_label} {user.email}."
+            )
+        else:
+            audit_action = "UPDATE"
+            audit_desc = f"Updated {subject_label} {user.email}."
+
+        await record_audit_log(
+            db,
+            actor=actor,
+            module="Drivers" if is_driver_event else "Users",
+            action=audit_action,
+            entity_type="driver" if is_driver_event else "user",
+            entity_id=(
+                driver.id
+                if is_driver_event and driver is not None
+                else user.id
+            ),
+            description=audit_desc,
+            old_values=old_snapshot,
+            new_values=new_snapshot,
+            ip_address=ip_address,
+            request_id=request_id,
+        )
 
         await db.commit()
         await db.refresh(user)
@@ -320,6 +418,9 @@ async def update_user(
 async def deactivate_user(
     db: AsyncSession,
     user_id: UUID,
+    actor: User | None = None,
+    ip_address: str | None = None,
+    request_id: str | None = None,
 ):
     result = await db.execute(
         select(User)
@@ -343,11 +444,33 @@ async def deactivate_user(
     if user.role == UserRole.ADMIN:
         await protect_last_active_admin(db, user)
 
+    is_driver = user.role == UserRole.DRIVER
+    driver_id = (
+        await db.scalar(select(Driver.id).where(Driver.user_id == user.id))
+        if is_driver
+        else None
+    )
+
     user.is_active = False
 
     await revoke_user_refresh_tokens(
         db,
         user.id,
+    )
+
+    subject_label = "driver" if is_driver else "user"
+    await record_audit_log(
+        db,
+        actor=actor,
+        module="Drivers" if is_driver else "Users",
+        action="DEACTIVATE",
+        entity_type="driver" if is_driver else "user",
+        entity_id=driver_id or user.id,
+        description=f"Deactivated {subject_label} {user.email}.",
+        old_values={"is_active": True, "role": user.role.value},
+        new_values={"is_active": False, "role": user.role.value},
+        ip_address=ip_address,
+        request_id=request_id,
     )
 
     await db.commit()
@@ -360,6 +483,9 @@ async def deactivate_user(
 async def delete_user(
     db: AsyncSession,
     user_id: UUID,
+    actor: User | None = None,
+    ip_address: str | None = None,
+    request_id: str | None = None,
 ):
     result = await db.execute(
         select(User)
@@ -382,8 +508,36 @@ async def delete_user(
             detail="The last active administrator cannot be deleted.",
         )
 
+    is_driver = user.role == UserRole.DRIVER
+    driver_id = (
+        await db.scalar(select(Driver.id).where(Driver.user_id == user.id))
+        if is_driver
+        else None
+    )
+
+    deleted_snapshot = {
+        "email": user.email,
+        "role": user.role.value,
+        "is_active": user.is_active,
+    }
+
     await db.execute(
         delete(User).where(User.id == user.id)
+    )
+
+    subject_label = "driver" if is_driver else "user"
+    await record_audit_log(
+        db,
+        actor=actor,
+        module="Drivers" if is_driver else "Users",
+        action="DELETE",
+        entity_type="driver" if is_driver else "user",
+        entity_id=driver_id or user.id,
+        description=f"Deleted {subject_label} {deleted_snapshot['email']}.",
+        old_values=deleted_snapshot,
+        new_values={"deleted": True},
+        ip_address=ip_address,
+        request_id=request_id,
     )
 
     await db.commit()

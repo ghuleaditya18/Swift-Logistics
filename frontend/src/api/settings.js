@@ -1,11 +1,11 @@
 import { api } from "./client";
 
 export const getSettings = async () => {
-  const response = await api.get("/api/v1/settings");
+  const response = await api.get("/settings");
   return response.data;
 };
 
 export const updateSettings = async (payload) => {
-  const response = await api.put("/api/v1/settings", payload);
+  const response = await api.put("/settings", payload);
   return response.data;
 };
