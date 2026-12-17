@@ -7,6 +7,8 @@ import {
 } from "react-router-dom";
 
 import Users from "./pages/users/Users";
+import Settings from "./pages/settings/Settings";
+import AuditLog from "./pages/auditLog/AuditLog";
 import Dashboard from "./pages/dashboard/Dashboard";
 import AppLayout from "./components/layout/AppLayout";
 import DialogTest from "./pages/dashboard/DialogTest";
@@ -46,9 +48,13 @@ function App() {
 
           <Route path="/users" element={<Users />} />
 
-          <Route path="*" element={<ModulePlaceholder />} />
+          <Route path="/settings" element={<Settings />} />
+
+          <Route path="/audit-log" element={<AuditLog />} />
 
           <Route path="/dialog-test" element={<DialogTest />} />
+
+          <Route path="*" element={<ModulePlaceholder />} />
         </Route>
       </Routes>
     </BrowserRouter>
