@@ -40,11 +40,18 @@ export const NAV_ITEMS = [
     description: 'Users, roles and account access',
   },
   {
+    key: 'audit-logs',
+    label: 'Audit Log',
+    path: '/audit-logs',
+    allowedRoles: [ROLES.ADMIN, ROLES.MANAGER],
+    description: 'Team activity and change history',
+  },
+  {
     key: 'settings',
     label: 'Settings',
     path: '/settings',
-    allowedRoles: [ROLES.ADMIN, ROLES.MANAGER],
-    description: 'Workspace configuration',
+    allowedRoles: [ROLES.ADMIN],
+    description: 'CRM configuration and SLAs',
   },
 ]
 

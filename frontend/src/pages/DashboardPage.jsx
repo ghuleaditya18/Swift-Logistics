@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowUpRight,
+  ScrollText,
   Settings,
   UserCog,
   Users,
@@ -13,6 +14,7 @@ const MODULE_ICONS = {
   customers: Users,
   activities: Activity,
   users: UserCog,
+  'audit-logs': ScrollText,
   settings: Settings,
 }
 

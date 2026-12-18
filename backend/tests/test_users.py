@@ -16,7 +16,7 @@ from app.config import settings
 from app.core.security import hash_password
 from app.database import Base, get_db
 from app.main import app
-from app.models.system import RefreshToken
+from app.models.system import AuditLog, RefreshToken
 from app.models.user import User, UserRole
 from app.services.user_service import _ensure_not_last_active_admin
 
@@ -69,6 +69,11 @@ async def _cleanup_users(session_factory, user_ids: list[uuid.UUID]) -> None:
     if not user_ids:
         return
     async with session_factory() as session:
+        await session.execute(
+            delete(AuditLog).where(
+                (AuditLog.user_id.in_(user_ids)) | (AuditLog.entity_id.in_(user_ids))
+            )
+        )
         await session.execute(
             delete(RefreshToken).where(RefreshToken.user_id.in_(user_ids))
         )

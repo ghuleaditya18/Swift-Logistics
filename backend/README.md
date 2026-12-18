@@ -46,9 +46,13 @@ alembic check
 - Database schema synchronization verified.
 - Seed data counts verified.
 
+## Day 5 - Settings & Audit Log Decisions
+- **Settings Storage**: Reused the existing `settings` JSONB table with five section keys (`company_details`, `regional_settings`, `categories`, `priority_limits`, `complaint_service_times`). Missing keys are initialized idempotently via PostgreSQL `ON CONFLICT DO NOTHING`.
+- **Settings Access**: Both `GET /api/settings` and `PATCH /api/settings` are restricted to `admin` (`403` for `manager` and `agent`), matching the frontend Settings route restriction.
+- **Audit Log Design**: Reused the existing `audit_log` table via `app/services/audit_service.py`. Audit records are staged inside the caller's active database transaction (no separate commit) and recursively strip sensitive keys (`password`, `token`, `secret`, `jwt`, etc.). No edit/delete endpoints exist for audit records.
+- **Audit Log RBAC**: `admin` and `manager` can query team audit logs via `GET /api/audit-logs` with pagination and filters (`user_id`, `user_email`, `action`, `entity_type`, `date_from`, `date_to`). `agent` requests are strictly scoped to their own `user_id` (`403` when requesting another user's records), and the Audit Log navigation link is shown only to `admin` and `manager`.
+
 ## Pending Work
-- JWT authentication.
-- Role-based access control.
-- CRM API development.
+- Customer, Lead, Activity, Follow-Up, Complaint, and Campaign APIs & UI modules.
 - Comprehensive database constraint testing.
 - OMS database integration verification.

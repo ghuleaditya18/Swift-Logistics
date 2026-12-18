@@ -1,6 +1,6 @@
 import math
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, func, select, update
@@ -16,6 +16,7 @@ from app.schemas.user import (
     UserSummary,
     UserUpdateRequest,
 )
+from app.services.audit_service import record_audit_log
 
 
 async def list_users(
@@ -107,8 +108,12 @@ async def get_user_by_id(db: AsyncSession, user_id: UUID) -> User:
     return user
 
 
-async def create_user(db: AsyncSession, payload: UserCreateRequest) -> User:
-    """Create a new user with an Argon2-hashed password."""
+async def create_user(
+    db: AsyncSession,
+    payload: UserCreateRequest,
+    actor_user: User | None = None,
+) -> User:
+    """Create a new user with an Argon2-hashed password and audit log."""
     existing = await db.scalar(
         select(User.id).where(func.lower(User.email) == payload.email.lower())
     )
@@ -118,12 +123,26 @@ async def create_user(db: AsyncSession, payload: UserCreateRequest) -> User:
         )
 
     user = User(
+        id=uuid4(),
         email=payload.email,
         password_hash=hash_password(payload.password),
         role=payload.role,
         is_active=payload.is_active,
     )
     db.add(user)
+    await record_audit_log(
+        db,
+        user_id=actor_user.id if actor_user else None,
+        action="user.created",
+        entity_type="user",
+        entity_id=user.id,
+        old_values=None,
+        new_values={
+            "email": user.email,
+            "role": user.role.value,
+            "is_active": user.is_active,
+        },
+    )
     await db.commit()
     await db.refresh(user)
     return user
@@ -209,6 +228,9 @@ async def update_user(
                 detail="You cannot change your own role",
             )
 
+    old_changes: dict = {}
+    new_changes: dict = {}
+
     if payload.email is not None and payload.email.lower() != user.email.lower():
         duplicate = await db.scalar(
             select(User.id).where(
@@ -221,22 +243,67 @@ async def update_user(
                 status_code=409,
                 detail="A user with this email already exists",
             )
+        old_changes["email"] = user.email
+        new_changes["email"] = payload.email
         user.email = payload.email
 
     was_active = user.is_active
+    old_role = user.role
+
+    if next_role != old_role:
+        old_changes["role"] = old_role.value
+        new_changes["role"] = next_role.value
+    if next_is_active != was_active:
+        old_changes["is_active"] = was_active
+        new_changes["is_active"] = next_is_active
+
     user.role = next_role
     user.is_active = next_is_active
 
     if payload.password is not None:
         user.password_hash = hash_password(payload.password)
+        new_changes["password_reset"] = True
 
-    if payload.unlock_account:
+    unlocked = False
+    if payload.unlock_account and (
+        user.failed_login_attempts > 0 or user.locked_until is not None
+    ):
+        old_changes["failed_login_attempts"] = user.failed_login_attempts
+        old_changes["locked_until"] = user.locked_until
+        new_changes["failed_login_attempts"] = 0
+        new_changes["locked_until"] = None
         user.failed_login_attempts = 0
         user.locked_until = None
+        unlocked = True
 
     if was_active and not user.is_active:
         await _revoke_user_refresh_tokens(
             db, user.id, datetime.now(timezone.utc)
+        )
+
+    if old_changes or new_changes:
+        if "is_active" in new_changes:
+            audit_action = (
+                "user.activated" if user.is_active else "user.deactivated"
+            )
+        elif unlocked and set(new_changes.keys()) <= {
+            "failed_login_attempts",
+            "locked_until",
+        }:
+            audit_action = "user.unlocked"
+        elif "role" in new_changes and set(new_changes.keys()) == {"role"}:
+            audit_action = "user.role_updated"
+        else:
+            audit_action = "user.updated"
+
+        await record_audit_log(
+            db,
+            user_id=actor_user.id,
+            action=audit_action,
+            entity_type="user",
+            entity_id=user.id,
+            old_values=old_changes or None,
+            new_values=new_changes or None,
         )
 
     await db.commit()

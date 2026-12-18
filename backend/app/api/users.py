@@ -59,10 +59,10 @@ async def get_user(
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def create_new_user(
     payload: UserCreateRequest,
-    _: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
-    return await create_user(db, payload)
+    return await create_user(db, payload, current_user)
 
 
 @router.patch("/{user_id}", response_model=UserResponse)

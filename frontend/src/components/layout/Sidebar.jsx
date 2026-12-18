@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
+  ScrollText,
   Settings,
   UserCog,
   Users,
@@ -17,6 +18,7 @@ const NAV_ICONS = {
   customers: Users,
   activities: Activity,
   users: UserCog,
+  'audit-logs': ScrollText,
   settings: Settings,
 }
 
