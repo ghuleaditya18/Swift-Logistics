@@ -53,12 +53,26 @@ class Customer(BaseMixin, Base):
             "phone ~ '^[+][1-9][0-9]{1,14}$'",
             name="ck_customer_phone_format",
         ),
+        CheckConstraint(
+            "version >= 1",
+            name="ck_customer_version_positive",
+        ),
+        CheckConstraint(
+            "merged_into_id IS NULL OR merged_into_id <> id",
+            name="ck_customer_not_self_merged",
+        ),
         Index(
             "uq_active_customer_phone",
             "phone",
             unique=True,
             postgresql_where=text("status = 'active' AND merged_into_id IS NULL"),
         ),
+        Index(
+            "ix_customers_email_lower",
+            text("lower(email)"),
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+        Index("ix_customers_created_at", "created_at"),
     )
 
     name: Mapped[str] = mapped_column(String(120), index=True)
