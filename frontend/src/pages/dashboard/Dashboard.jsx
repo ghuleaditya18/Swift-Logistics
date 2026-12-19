@@ -243,13 +243,7 @@ function Dashboard() {
           >
             Welcome to Swift Logistics
           </h2>
-          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-            Signed in as{" "}
-            <span className="font-medium text-[#111A33]">
-              {user?.email || roleLabel}
-            </span>
-            . Manage operations, accounts, and system configuration.
-          </p>
+          
         </div>
 
         {isAdmin && (
@@ -263,7 +257,7 @@ function Dashboard() {
               setReloadKey((prev) => prev + 1);
             }}
             aria-label="Refresh dashboard summary"
-            className="w-full shrink-0 sm:w-auto"
+            className="self-start sm:self-auto"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             Refresh

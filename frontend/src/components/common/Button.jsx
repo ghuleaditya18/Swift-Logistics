@@ -20,6 +20,7 @@ function Button({
       {loading && (
         <LoaderCircle
           size={16}
+          aria-hidden="true"
           className="app-button__spinner"
         />
       )}

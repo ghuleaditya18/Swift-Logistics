@@ -130,20 +130,22 @@ function SummaryCard({
 }) {
   return (
     <div
-      className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 shadow-2xs transition-shadow hover:shadow-xs sm:gap-3.5 sm:px-4 sm:py-3.5 ${cardClass}`}
+      className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-2.5 shadow-2xs transition-shadow hover:shadow-xs sm:gap-3.5 sm:px-4 sm:py-3.5 ${cardClass}`}
     >
       <div
         aria-hidden="true"
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white sm:h-11 sm:w-11 ${iconClass}`}
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white sm:h-11 sm:w-11 ${iconClass}`}
       >
-        <Icon size={18} strokeWidth={2} className="sm:h-5 sm:w-5" />
+        <Icon size={17} strokeWidth={2} className="sm:h-5 sm:w-5" />
       </div>
 
       <div className="min-w-0">
-        <h3 className="text-xl font-bold leading-tight tracking-tight text-[#111A33] sm:text-2xl">
+        <h3 className="text-lg font-bold leading-tight tracking-tight text-[#111A33] sm:text-2xl">
           {value ?? 0}
         </h3>
-        <p className="truncate text-xs font-medium text-slate-600">{title}</p>
+        <p className="text-[11px] font-medium leading-tight text-slate-600 sm:truncate sm:text-xs">
+          {title}
+        </p>
       </div>
     </div>
   );
@@ -456,8 +458,8 @@ function AuditLog() {
     <div className="w-full space-y-3 px-4 py-3 lg:px-7 lg:py-3.5">
       {/* TOP SUBTITLE & REFRESH */}
 
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <p className="min-w-0 text-[13px] text-slate-500 sm:text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 flex-1 text-[13px] leading-snug text-slate-500 sm:text-sm">
           Track and monitor system activities and user actions.
         </p>
 
@@ -468,8 +470,13 @@ function AuditLog() {
           onClick={() => setReloadKey((previous) => previous + 1)}
           aria-label="Refresh audit log"
           title="Refresh"
+          className="shrink-0"
         >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+          <RefreshCw
+            size={14}
+            aria-hidden="true"
+            className={loading ? "animate-spin" : ""}
+          />
           <span>Refresh</span>
         </Button>
       </div>
@@ -523,11 +530,12 @@ function AuditLog() {
 
       {/* FILTER TOOLBAR */}
 
-      <div className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-2xs">
-        <div className="flex flex-col gap-2 xl:flex-row xl:items-center">
+      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-2.5">
+        <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center">
           <div className="relative flex-1">
             <Search
               size={15}
+              aria-hidden="true"
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
             />
 
@@ -536,19 +544,19 @@ function AuditLog() {
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
               placeholder="Search logs..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10"
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10 sm:h-9"
               aria-label="Search audit log"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
             <select
               value={moduleFilter}
               onChange={(event) => {
                 setModuleFilter(event.target.value);
                 setPage(1);
               }}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-36"
               aria-label="Filter by module"
             >
               <option value="">All Modules</option>
@@ -565,7 +573,7 @@ function AuditLog() {
                 setUserFilter(event.target.value);
                 setPage(1);
               }}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-44"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-44"
               aria-label="Filter by user"
             >
               <option value="">All Users</option>
@@ -582,7 +590,7 @@ function AuditLog() {
                 setActionFilter(event.target.value);
                 setPage(1);
               }}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-32"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-32"
               aria-label="Filter by action"
             >
               <option value="">All Actions</option>
@@ -604,7 +612,7 @@ function AuditLog() {
                 }
                 setPage(1);
               }}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-36"
               aria-label="Filter by date range"
             >
               {DATE_RANGE_OPTIONS.map((option) => (
@@ -624,7 +632,7 @@ function AuditLog() {
                     setPage(1);
                   }}
                   aria-label="From date"
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-36"
                 />
                 <input
                   type="date"
@@ -634,38 +642,113 @@ function AuditLog() {
                     setPage(1);
                   }}
                   aria-label="To date"
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-600 outline-none transition focus:border-[#3144D3] sm:w-36"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-36"
                 />
               </>
             )}
 
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="col-span-2 flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#3144D3] px-4 text-[13px] font-semibold text-white transition hover:bg-[#2637B8] sm:col-span-1"
-            >
-              <RotateCcw size={14} />
-              Reset
-            </button>
+            <div className="col-span-2 flex justify-end sm:col-span-1">
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={resetFilters}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                Reset
+              </Button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* AUDIT TABLE CARD */}
+      {/* AUDIT TABLE / MOBILE CARDS */}
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-        <DataTable
-          columns={columns}
-          data={logs}
-          loading={loading}
-          compact
-          emptyMessage="No audit log entries found."
-          className="rounded-none! border-0!"
-        />
+        {/* Mobile Audit Cards (< 768px) */}
+        <div className="md:hidden" aria-busy={loading}>
+          {loading ? (
+            <div className="data-table__state" role="status" aria-live="polite">
+              <span className="data-table__spinner" aria-hidden="true" />
+              <span>Loading data...</span>
+            </div>
+          ) : logs.length === 0 ? (
+            <div className="data-table__state px-4 text-center">
+              <span className="data-table__empty-title">
+                No audit log entries found.
+              </span>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {logs.map((log) => {
+                const email = log.actor_email || log.user_email;
+                const displayUser = email || "System";
+
+                return (
+                  <article key={log.id} className="space-y-2.5 p-3.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3144D3] text-[11px] font-bold text-white"
+                        >
+                          {getUserInitials(email)}
+                        </span>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="break-all text-[13px] font-semibold text-[#111A33]">
+                            {displayUser}
+                          </p>
+                          <p className="mt-0.5 text-[11.5px] text-slate-500">
+                            {formatDateTime(log.created_at, {
+                              includeSeconds: true,
+                            })}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLog(log)}
+                        aria-label="View details"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-[#3144D3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
+                      >
+                        <Eye size={17} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ModuleBadge
+                        moduleName={log.module}
+                        entityType={log.entity_type}
+                      />
+                      <ActionBadge action={log.action} />
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-slate-600">
+                      {buildActivityDetails(log)}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop & Tablet Table (>= 768px) */}
+        <div className="hidden md:block">
+          <DataTable
+            columns={columns}
+            data={logs}
+            loading={loading}
+            compact
+            emptyMessage="No audit log entries found."
+            className="rounded-none! border-0!"
+          />
+        </div>
 
         {/* PAGINATION FOOTER */}
 
-        <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-200 px-3.5 py-2.5 sm:flex-row sm:px-4 sm:py-2.5">
+        <div className="flex flex-col items-center justify-between gap-2.5 border-t border-slate-200 px-3.5 py-3 sm:flex-row sm:px-4 sm:py-2.5">
           <p className="text-center text-xs text-slate-500 sm:text-left">
             Showing{" "}
             <span className="font-semibold text-[#111A33]">
@@ -675,12 +758,12 @@ function AuditLog() {
             results
           </p>
 
-          <div className="flex flex-wrap items-center justify-center gap-1">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
             <button
               type="button"
               disabled={page <= 1 || loading}
               onClick={() => setPage((previous) => previous - 1)}
-              className="flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-40 sm:h-7 sm:rounded-md sm:px-2"
               aria-label="Previous page"
             >
               <ChevronLeft size={14} />
@@ -697,7 +780,7 @@ function AuditLog() {
                   disabled={loading}
                   onClick={() => setPage(pageNumber)}
                   aria-current={isCurrent ? "page" : undefined}
-                  className={`flex h-7 min-w-[28px] items-center justify-center rounded-md border px-2 text-xs font-semibold transition ${
+                  className={`flex h-9 min-w-[36px] items-center justify-center rounded-lg border px-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] sm:h-7 sm:min-w-[28px] sm:rounded-md ${
                     isCurrent
                       ? "border-[#3144D3] bg-[#3144D3] text-white"
                       : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -712,7 +795,7 @@ function AuditLog() {
               type="button"
               disabled={page >= pages || loading}
               onClick={() => setPage((previous) => previous + 1)}
-              className="flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-40 sm:h-7 sm:rounded-md sm:px-2"
               aria-label="Next page"
             >
               <span className="hidden sm:inline">Next</span>

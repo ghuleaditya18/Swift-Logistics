@@ -44,6 +44,19 @@ function AppLayout() {
     );
   }, [collapsed]);
 
+  // Close mobile drawer automatically when resizing to desktop viewport.
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
+    const handleViewportChange = (event) => {
+      if (event.matches) {
+        setMobileOpen(false);
+      }
+    };
+
+    mediaQuery.addEventListener("change", handleViewportChange);
+    return () => mediaQuery.removeEventListener("change", handleViewportChange);
+  }, []);
+
   // Prevent background scrolling and allow Escape to close the mobile drawer.
   useEffect(() => {
     if (!mobileOpen) return;

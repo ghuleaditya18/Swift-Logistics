@@ -591,14 +591,15 @@
 
     transform: translateX(-100%);
     visibility: hidden;
-    transition:
-      transform 0.25s ease,
-      visibility 0.25s ease;
+    pointer-events: none;
+    transition: none;
   }
 
   .sidebar--mobile-open {
     transform: translateX(0);
     visibility: visible;
+    pointer-events: auto;
+    transition: transform 0.22s ease;
   }
 
   /* Keep the full sidebar branding visible on mobile. */
@@ -695,10 +696,10 @@
     align-items: center;
     justify-content: center;
 
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
 
-    margin-right: 8px;
+    margin-right: 6px;
 
     background: transparent;
     border: none;
@@ -722,8 +723,8 @@
 
   .app-header__icon-button,
   .app-header__avatar {
-    width: 34px;
-    height: 34px;
+    width: 40px;
+    height: 40px;
   }
 
   .app-header__profile-info,
@@ -741,8 +742,8 @@
   }
 
   .app-header__mobile-menu {
-    width: 32px;
-    height: 32px;
+    width: 38px;
+    height: 38px;
     margin-right: 4px;
   }
 
@@ -752,8 +753,8 @@
 
   .app-header__icon-button,
   .app-header__avatar {
-    width: 30px;
-    height: 30px;
+    width: 38px;
+    height: 38px;
   }
 
 }
