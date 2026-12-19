@@ -30,6 +30,13 @@ import {
   updateUser,
   deleteUser,
 } from "../../api/users";
+import {
+  extractApiErrors,
+  formatDateTime,
+  getErrorMessage,
+  getPageNumbers,
+  validateEmailInput,
+} from "../../utils/formatters";
 
 // --------------------------------------------------
 // CONSTANTS
@@ -67,77 +74,30 @@ const initialForm = {
 };
 
 // --------------------------------------------------
-// HELPERS
+// VALIDATION HELPER
 // --------------------------------------------------
 
-function getErrorMessage(error) {
-  const data = error.response?.data;
+function validateUserForm(form, isEditing) {
+  const errors = {};
 
-  if (data?.error?.message) {
-    return data.error.message;
+  const emailError = validateEmailInput(form.email);
+  if (emailError) {
+    errors.email = emailError;
   }
 
-  if (typeof data?.detail === "string") {
-    return data.detail;
+  if (!form.role) {
+    errors.role = "Please select a user role.";
   }
 
-  if (Array.isArray(data?.detail)) {
-    return data.detail.map((item) => item.msg || "Validation error").join(", ");
+  if (!isEditing) {
+    if (!form.password) {
+      errors.password = "Password is required.";
+    } else if (form.password.length < 10) {
+      errors.password = "Password must be at least 10 characters.";
+    }
   }
 
-  return error.message || "Something went wrong.";
-}
-
-function formatDateTime(value) {
-  if (!value) return "—";
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return "—";
-  }
-
-  const datePart = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "2-digit",
-    year: "numeric",
-  }).format(date);
-
-  const timePart = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-
-  return `${datePart} ${timePart}`;
-}
-
-function getPageNumbers(currentPage, totalPages) {
-  if (totalPages <= 5) {
-    return Array.from({ length: totalPages }, (_, index) => index + 1);
-  }
-
-  if (currentPage <= 3) {
-    return [1, 2, 3, 4, 5];
-  }
-
-  if (currentPage >= totalPages - 2) {
-    return [
-      totalPages - 4,
-      totalPages - 3,
-      totalPages - 2,
-      totalPages - 1,
-      totalPages,
-    ];
-  }
-
-  return [
-    currentPage - 2,
-    currentPage - 1,
-    currentPage,
-    currentPage + 1,
-    currentPage + 2,
-  ];
+  return errors;
 }
 
 // --------------------------------------------------
@@ -152,6 +112,7 @@ function StatusBadge({ active }) {
       }`}
     >
       <span
+        aria-hidden="true"
         className={`h-2 w-2 rounded-full ${
           active ? "bg-emerald-500" : "bg-red-500"
         }`}
@@ -206,6 +167,7 @@ function SummaryCard({
       </div>
 
       <div
+        aria-hidden="true"
         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg min-[380px]:h-9 min-[380px]:w-9 min-[380px]:rounded-xl sm:h-10 sm:w-10 ${iconClass}`}
       >
         <Icon size={17} strokeWidth={2} className="sm:h-5 sm:w-5" />
@@ -225,7 +187,7 @@ function ActionIconButton({ label, onClick, className, children }) {
         type="button"
         onClick={onClick}
         aria-label={label}
-        className={`flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-slate-500 transition md:h-7 md:w-7 ${className}`}
+        className={`flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-slate-500 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] md:h-7 md:w-7 ${className}`}
       >
         {children}
       </button>
@@ -323,6 +285,7 @@ function Users() {
   const [pendingDeleteUser, setPendingDeleteUser] = useState(null);
 
   const [form, setForm] = useState({ ...initialForm });
+  const [fieldErrors, setFieldErrors] = useState({});
 
   // ------------------------------------------------
   // DEBOUNCED SEARCH
@@ -420,6 +383,7 @@ function Users() {
   const openCreateDialog = () => {
     setSelectedUser(null);
     setForm({ ...initialForm });
+    setFieldErrors({});
     setShowPassword(false);
     setError("");
     setDialogOpen(true);
@@ -433,6 +397,7 @@ function Users() {
       role: user.role,
       is_active: user.is_active,
     });
+    setFieldErrors({});
     setShowPassword(false);
     setError("");
     setDialogOpen(true);
@@ -444,6 +409,7 @@ function Users() {
     setDialogOpen(false);
     setSelectedUser(null);
     setForm({ ...initialForm });
+    setFieldErrors({});
     setShowPassword(false);
     setError("");
   };
@@ -459,6 +425,11 @@ function Users() {
       ...previous,
       [name]: name === "is_active" ? value === "true" : value,
     }));
+
+    setFieldErrors((previous) => ({
+      ...previous,
+      [name]: "",
+    }));
   };
 
   // ------------------------------------------------
@@ -467,16 +438,40 @@ function Users() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (saving) return;
+
+    const validationErrors = validateUserForm(form, Boolean(selectedUser));
+
+    const needsDriverDetails =
+      form.role === "driver" &&
+      (!selectedUser || selectedUser.role !== "driver");
+
+    const hasDriverDetails = Boolean(
+      form.licence_no.trim() || form.vehicle_type || form.vehicle_no.trim(),
+    );
+
+    if (needsDriverDetails || (form.role === "driver" && hasDriverDetails)) {
+      if (!form.licence_no.trim()) {
+        validationErrors.licence_no = "Licence number is required.";
+      }
+      if (!form.vehicle_type) {
+        validationErrors.vehicle_type = "Vehicle type is required.";
+      }
+      if (!form.vehicle_no.trim()) {
+        validationErrors.vehicle_no = "Vehicle number is required.";
+      }
+    }
+
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
+      return;
+    }
 
     try {
       setSaving(true);
       setError("");
+      setFieldErrors({});
       setSuccess("");
-
-      if (!form.role) {
-        setError("Please select a user role.");
-        return;
-      }
 
       const payload = {
         email: form.email.trim().toLowerCase(),
@@ -488,25 +483,7 @@ function Users() {
         payload.password = form.password;
       }
 
-      // Driver profile validation
-      const needsDriverDetails =
-        form.role === "driver" &&
-        (!selectedUser || selectedUser.role !== "driver");
-
-      const hasDriverDetails = Boolean(
-        form.licence_no.trim() || form.vehicle_type || form.vehicle_no.trim(),
-      );
-
       if (needsDriverDetails || (form.role === "driver" && hasDriverDetails)) {
-        if (
-          !form.licence_no.trim() ||
-          !form.vehicle_type ||
-          !form.vehicle_no.trim()
-        ) {
-          setError("Please complete all Driver details.");
-          return;
-        }
-
         payload.driver_details = {
           licence_no: form.licence_no.trim(),
           vehicle_type: form.vehicle_type,
@@ -530,7 +507,11 @@ function Users() {
       setLoading(true);
       setReloadKey((previous) => previous + 1);
     } catch (err) {
-      setError(getErrorMessage(err));
+      const parsed = extractApiErrors(err, "Unable to save user.");
+      setError(parsed.message);
+      if (Object.keys(parsed.fieldErrors).length > 0) {
+        setFieldErrors((previous) => ({ ...previous, ...parsed.fieldErrors }));
+      }
     } finally {
       setSaving(false);
     }
@@ -695,10 +676,10 @@ function Users() {
   // ------------------------------------------------
 
   return (
-    <div className="w-full space-y-2.5 px-4 py-3 min-[769px]:px-7 min-[769px]:py-3.5">
+    <div className="w-full space-y-2.5 px-4 py-3 lg:px-7 lg:py-3.5">
       {/* TOP SUBTITLE & PRIMARY ACTION */}
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-col items-stretch justify-between gap-2.5 sm:flex-row sm:items-center sm:gap-3">
         <p className="min-w-0 text-[13px] text-slate-500 sm:text-sm">
           Manage system users, their roles and account access.
         </p>
@@ -706,7 +687,7 @@ function Users() {
         <Button
           size="small"
           onClick={openCreateDialog}
-          className="shrink-0 whitespace-nowrap"
+          className="w-full shrink-0 whitespace-nowrap sm:w-auto"
         >
           <Plus size={15} />
           Add User
@@ -974,6 +955,7 @@ function Users() {
             value={form.email}
             onChange={handleChange}
             placeholder="Enter email address"
+            error={fieldErrors.email}
             required
             autoComplete="email"
           />
@@ -985,13 +967,17 @@ function Users() {
             onChange={handleChange}
             options={roleOptions}
             placeholder="Select role"
+            error={fieldErrors.role}
             required
           />
 
           {!selectedUser && (
             <div className="form-field">
               <label className="form-field__label" htmlFor="user-password">
-                Password <span className="form-field__required">*</span>
+                Password{" "}
+                <span className="form-field__required" aria-hidden="true">
+                  *
+                </span>
               </label>
 
               <div className="relative">
@@ -1005,20 +991,40 @@ function Users() {
                   required
                   minLength={10}
                   autoComplete="new-password"
-                  className="form-control pr-10"
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={
+                    fieldErrors.password
+                      ? "user-password-error"
+                      : "user-password-hint"
+                  }
+                  className={`form-control pr-10 ${
+                    fieldErrors.password ? "form-control--error" : ""
+                  }`}
                 />
 
                 <button
                   type="button"
                   onClick={() => setShowPassword((previous) => !previous)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-600"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
                 >
                   {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                 </button>
               </div>
 
-              <span className="form-field__hint">Minimum 10 characters.</span>
+              {fieldErrors.password ? (
+                <span
+                  id="user-password-error"
+                  className="form-field__error"
+                  role="alert"
+                >
+                  {fieldErrors.password}
+                </span>
+              ) : (
+                <span id="user-password-hint" className="form-field__hint">
+                  Minimum 10 characters.
+                </span>
+              )}
             </div>
           )}
 
@@ -1050,6 +1056,7 @@ function Users() {
                   value={form.licence_no}
                   onChange={handleChange}
                   placeholder="Enter licence number"
+                  error={fieldErrors.licence_no}
                   required={!selectedUser || selectedUser.role !== "driver"}
                 />
 
@@ -1060,6 +1067,7 @@ function Users() {
                   onChange={handleChange}
                   options={vehicleOptions}
                   placeholder="Select vehicle type"
+                  error={fieldErrors.vehicle_type}
                   required={!selectedUser || selectedUser.role !== "driver"}
                 />
               </div>
@@ -1070,6 +1078,7 @@ function Users() {
                 value={form.vehicle_no}
                 onChange={handleChange}
                 placeholder="Enter vehicle number"
+                error={fieldErrors.vehicle_no}
                 required={!selectedUser || selectedUser.role !== "driver"}
               />
 

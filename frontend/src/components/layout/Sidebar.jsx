@@ -109,6 +109,7 @@ function Sidebar({
 
   return (
     <aside
+      aria-label="Primary sidebar"
       className={`sidebar
         ${isCollapsedView ? "sidebar--collapsed" : ""}
         ${mobileOpen ? "sidebar--mobile-open" : ""}
@@ -208,6 +209,7 @@ function Sidebar({
                   end={item.path === "/dashboard"}
                   onClick={onClose}
                   title={isCollapsedView ? item.label : undefined}
+                  aria-label={isCollapsedView ? item.label : undefined}
                   className={({ isActive }) =>
                     `sidebar__link ${isActive ? "active" : ""}`
                   }
@@ -236,6 +238,7 @@ function Sidebar({
             }}
             disabled={loggingOut}
             title={isCollapsedView ? "Logout" : undefined}
+            aria-label={isCollapsedView ? "Logout" : undefined}
             className="sidebar__logout"
           >
             <span className="sidebar__link-icon">

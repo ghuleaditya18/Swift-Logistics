@@ -31,6 +31,7 @@ function DataTable({
 
   return (
     <div
+      aria-busy={loading}
       className={`data-table-wrapper ${
         compact ? "data-table-wrapper--compact" : ""
       } ${className}`}
@@ -63,8 +64,8 @@ function DataTable({
             {loading ? (
               <tr>
                 <td colSpan={Math.max(columns.length, 1)}>
-                  <div className="data-table__state" role="status">
-                    <span className="data-table__spinner" />
+                  <div className="data-table__state" role="status" aria-live="polite">
+                    <span className="data-table__spinner" aria-hidden="true" />
                     <span>Loading data...</span>
                   </div>
                 </td>

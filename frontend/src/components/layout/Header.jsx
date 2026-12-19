@@ -95,8 +95,9 @@ function Header({
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
             aria-haspopup="menu"
+            aria-label={`Account menu for ${userEmail || roleName}`}
             title={userEmail || roleName}
-            className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 transition hover:bg-slate-100"
+            className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3144D3] text-xs font-bold text-white">
               {initials}
@@ -136,7 +137,7 @@ function Header({
                     setMenuOpen(false);
                     navigate("/settings");
                   }}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
                 >
                   <SettingsIcon size={15} className="text-slate-500" />
                   Account &amp; System Settings
@@ -152,7 +153,7 @@ function Header({
                     setMenuOpen(false);
                     onLogout();
                   }}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-red-600 transition hover:bg-red-50 focus-visible:bg-red-50 focus-visible:outline-none disabled:opacity-50"
                 >
                   <LogOut size={15} />
                   {loggingOut ? "Logging out..." : "Logout"}

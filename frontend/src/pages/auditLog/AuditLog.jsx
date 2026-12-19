@@ -19,6 +19,12 @@ import DataTable from "../../components/common/DataTable";
 import Dialog from "../../components/common/Dialog";
 import Button from "../../components/common/Button";
 import { getAuditLogs } from "../../api/auditLog";
+import {
+  formatDateTime,
+  formatFieldLabel,
+  getErrorMessage,
+  getPageNumbers,
+} from "../../utils/formatters";
 
 // --------------------------------------------------
 // CONSTANTS
@@ -53,48 +59,6 @@ const DATE_RANGE_OPTIONS = [
 // --------------------------------------------------
 // HELPERS
 // --------------------------------------------------
-
-function getErrorMessage(error) {
-  const data = error.response?.data;
-
-  if (data?.error?.message) {
-    return data.error.message;
-  }
-
-  if (typeof data?.detail === "string") {
-    return data.detail;
-  }
-
-  return error.message || "Unable to load audit log records.";
-}
-
-function formatDateTime(value) {
-  if (!value) return "—";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-
-  const datePart = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "2-digit",
-    year: "numeric",
-  }).format(date);
-
-  const timePart = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
-
-  return `${datePart} ${timePart}`;
-}
-
-function formatFieldLabel(key) {
-  return String(key)
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
 
 function formatValue(value) {
   if (value === null || value === undefined || value === "") {
@@ -153,34 +117,6 @@ function getUserInitials(email) {
   return email.slice(0, 2).toUpperCase();
 }
 
-function getPageNumbers(currentPage, totalPages) {
-  if (totalPages <= 5) {
-    return Array.from({ length: totalPages }, (_, index) => index + 1);
-  }
-
-  if (currentPage <= 3) {
-    return [1, 2, 3, 4, 5];
-  }
-
-  if (currentPage >= totalPages - 2) {
-    return [
-      totalPages - 4,
-      totalPages - 3,
-      totalPages - 2,
-      totalPages - 1,
-      totalPages,
-    ];
-  }
-
-  return [
-    currentPage - 2,
-    currentPage - 1,
-    currentPage,
-    currentPage + 1,
-    currentPage + 2,
-  ];
-}
-
 // --------------------------------------------------
 // UI BADGES & SUMMARY CARDS
 // --------------------------------------------------
@@ -194,16 +130,17 @@ function SummaryCard({
 }) {
   return (
     <div
-      className={`flex items-center gap-3.5 rounded-xl border px-4 py-3.5 shadow-2xs transition-shadow hover:shadow-xs ${cardClass}`}
+      className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 shadow-2xs transition-shadow hover:shadow-xs sm:gap-3.5 sm:px-4 sm:py-3.5 ${cardClass}`}
     >
       <div
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white ${iconClass}`}
+        aria-hidden="true"
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white sm:h-11 sm:w-11 ${iconClass}`}
       >
-        <Icon size={20} strokeWidth={2} />
+        <Icon size={18} strokeWidth={2} className="sm:h-5 sm:w-5" />
       </div>
 
       <div className="min-w-0">
-        <h3 className="text-2xl font-bold leading-tight tracking-tight text-[#111A33]">
+        <h3 className="text-xl font-bold leading-tight tracking-tight text-[#111A33] sm:text-2xl">
           {value ?? 0}
         </h3>
         <p className="truncate text-xs font-medium text-slate-600">{title}</p>
@@ -421,7 +358,7 @@ function AuditLog() {
       width: "18%",
       render: (value) => (
         <span className="whitespace-nowrap text-slate-600">
-          {formatDateTime(value)}
+          {formatDateTime(value, { includeSeconds: true })}
         </span>
       ),
     },
@@ -486,7 +423,7 @@ function AuditLog() {
             type="button"
             onClick={() => setSelectedLog(log)}
             aria-label="View details"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-slate-500 transition hover:border-indigo-100 hover:bg-indigo-50 hover:text-[#3144D3] md:h-7 md:w-7"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-slate-500 transition hover:border-indigo-100 hover:bg-indigo-50 hover:text-[#3144D3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] md:h-7 md:w-7"
           >
             <Eye size={16} />
           </button>
@@ -516,7 +453,7 @@ function AuditLog() {
     : [];
 
   return (
-    <div className="w-full space-y-3 px-4 py-3 min-[769px]:px-7 min-[769px]:py-3.5">
+    <div className="w-full space-y-3 px-4 py-3 lg:px-7 lg:py-3.5">
       {/* TOP SUBTITLE & REFRESH */}
 
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -822,7 +759,9 @@ function AuditLog() {
                   Timestamp
                 </span>
                 <span className="mt-0.5 block font-medium text-[#111A33]">
-                  {formatDateTime(selectedLog.created_at)}
+                  {formatDateTime(selectedLog.created_at, {
+                    includeSeconds: true,
+                  })}
                 </span>
               </div>
 
@@ -914,39 +853,74 @@ function AuditLog() {
                   No field changes recorded.
                 </p>
               ) : (
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="w-full min-w-[460px] border-collapse text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      <tr>
-                        <th className="border-b border-slate-200 px-3 py-2">
-                          Field
-                        </th>
-                        <th className="border-b border-slate-200 px-3 py-2">
-                          Previous Value
-                        </th>
-                        <th className="border-b border-slate-200 px-3 py-2">
-                          Updated Value
-                        </th>
-                      </tr>
-                    </thead>
+                <>
+                  {/* Mobile comparison cards */}
+                  <div className="space-y-2 sm:hidden">
+                    {comparisonKeys.map((fieldKey) => (
+                      <div
+                        key={fieldKey}
+                        className="rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 text-xs"
+                      >
+                        <p className="font-semibold text-[#111A33]">
+                          {formatFieldLabel(fieldKey)}
+                        </p>
+                        <div className="mt-1.5 grid grid-cols-2 gap-2">
+                          <div className="min-w-0">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              Previous
+                            </span>
+                            <span className="mt-0.5 block break-words text-slate-500">
+                              {formatValue(selectedLog.old_values?.[fieldKey])}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              Updated
+                            </span>
+                            <span className="mt-0.5 block break-words font-medium text-[#111A33]">
+                              {formatValue(selectedLog.new_values?.[fieldKey])}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
 
-                    <tbody className="divide-y divide-slate-100">
-                      {comparisonKeys.map((fieldKey) => (
-                        <tr key={fieldKey}>
-                          <td className="px-3 py-2 font-semibold text-[#111A33]">
-                            {formatFieldLabel(fieldKey)}
-                          </td>
-                          <td className="px-3 py-2 text-slate-500">
-                            {formatValue(selectedLog.old_values?.[fieldKey])}
-                          </td>
-                          <td className="px-3 py-2 font-medium text-[#111A33]">
-                            {formatValue(selectedLog.new_values?.[fieldKey])}
-                          </td>
+                  {/* Tablet & Desktop comparison table */}
+                  <div className="hidden overflow-x-auto rounded-lg border border-slate-200 sm:block">
+                    <table className="w-full min-w-[460px] border-collapse text-left text-xs">
+                      <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="border-b border-slate-200 px-3 py-2">
+                            Field
+                          </th>
+                          <th className="border-b border-slate-200 px-3 py-2">
+                            Previous Value
+                          </th>
+                          <th className="border-b border-slate-200 px-3 py-2">
+                            Updated Value
+                          </th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+
+                      <tbody className="divide-y divide-slate-100">
+                        {comparisonKeys.map((fieldKey) => (
+                          <tr key={fieldKey}>
+                            <td className="px-3 py-2 font-semibold text-[#111A33]">
+                              {formatFieldLabel(fieldKey)}
+                            </td>
+                            <td className="px-3 py-2 text-slate-500">
+                              {formatValue(selectedLog.old_values?.[fieldKey])}
+                            </td>
+                            <td className="px-3 py-2 font-medium text-[#111A33]">
+                              {formatValue(selectedLog.new_values?.[fieldKey])}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
 

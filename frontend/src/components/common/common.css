@@ -285,6 +285,10 @@
   animation: dialog-appear 0.18s ease-out;
 }
 
+.dialog:focus {
+  outline: none;
+}
+
 .dialog--small {
   max-width: 400px;
 }
@@ -350,6 +354,11 @@
 .dialog__close:hover {
   background: #f1f5f9;
   color: var(--text-primary);
+}
+
+.dialog__close:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 /* Body */
@@ -476,6 +485,11 @@
 
 .app-button--danger:hover {
   background: #b91c1c;
+}
+
+.app-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .app-button:disabled {

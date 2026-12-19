@@ -24,7 +24,10 @@ function FieldWrapper({
         <label className="form-field__label" htmlFor={id}>
           {label}
           {required && (
-            <span className="form-field__required"> *</span>
+            <span className="form-field__required" aria-hidden="true">
+              {" "}
+              *
+            </span>
           )}
         </label>
       )}

@@ -17,33 +17,17 @@ import {
   getDefaultRouteForRole,
   useAuth,
 } from "../../context/useAuth";
+import { extractApiErrors, validateEmailInput } from "../../utils/formatters";
 
 const REMEMBERED_EMAIL_KEY = "swift_oms_remembered_email";
 
 function extractLoginError(error) {
-  if (!error.response) {
-    return "Unable to reach the authentication server. Please verify the backend service is running.";
-  }
-
-  const data = error.response?.data;
-
-  const fieldErrors = data?.error?.fields;
-  if (fieldErrors && typeof fieldErrors === "object") {
-    const firstFieldMsg = Object.values(fieldErrors)[0];
-    if (firstFieldMsg) {
-      return String(firstFieldMsg);
-    }
-  }
-
-  if (data?.error?.message) {
-    return data.error.message;
-  }
-
-  if (typeof data?.detail === "string") {
-    return data.detail;
-  }
-
-  return error.message || "Unable to sign in. Please try again.";
+  const { message, fieldErrors } = extractApiErrors(
+    error,
+    "Unable to sign in. Please try again.",
+  );
+  const firstFieldMsg = Object.values(fieldErrors)[0];
+  return firstFieldMsg ? String(firstFieldMsg) : message;
 }
 
 function Login() {
@@ -72,10 +56,9 @@ function Login() {
     const trimmedEmail = email.trim().toLowerCase();
     const nextFieldErrors = {};
 
-    if (!trimmedEmail) {
-      nextFieldErrors.email = "Email address is required.";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextFieldErrors.email = "Enter a valid email address.";
+    const emailError = validateEmailInput(trimmedEmail);
+    if (emailError) {
+      nextFieldErrors.email = emailError;
     }
 
     if (!password) {
@@ -217,15 +200,20 @@ function Login() {
 
         <div className="relative z-10 mx-auto w-full max-w-[400px]">
           {/* Brand Logo */}
-          <div className="mb-10 flex items-center justify-center gap-2.5">
-            <img
-              src="/swift-logistics-mark.png"
-              alt="Swift Logistics"
-              className="h-7 w-auto object-contain"
-            />
-            <span className="text-2xl font-extrabold italic tracking-tight text-[#111A33]">
-              Swift Logistics
-            </span>
+          <div className="mb-8 flex flex-col items-center text-center sm:mb-10">
+            <div className="flex items-center justify-center gap-2.5">
+              <img
+                src="/swift-logistics-mark.png"
+                alt="Swift Logistics"
+                className="h-7 w-auto object-contain"
+              />
+              <span className="text-2xl font-extrabold italic tracking-tight text-[#111A33]">
+                Swift Logistics
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-widest text-slate-400 lg:hidden">
+              Order Management System
+            </p>
           </div>
 
           <div className="mb-7">
@@ -336,7 +324,7 @@ function Login() {
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
@@ -364,7 +352,7 @@ function Login() {
               <button
                 type="button"
                 onClick={() => setForgotNotice((prev) => !prev)}
-                className="font-medium text-[#3144D3] transition hover:text-[#2637B8]"
+                className="rounded font-medium text-[#3144D3] transition hover:text-[#2637B8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
               >
                 Forgot password?
               </button>
@@ -374,7 +362,7 @@ function Login() {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-2 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#3144D3] text-sm font-semibold text-white shadow-sm transition hover:bg-[#2637B8] disabled:cursor-not-allowed disabled:opacity-65"
+              className="mt-2 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#3144D3] text-sm font-semibold text-white shadow-sm transition hover:bg-[#2637B8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-65"
             >
               {submitting && (
                 <LoaderCircle size={18} className="animate-spin" />

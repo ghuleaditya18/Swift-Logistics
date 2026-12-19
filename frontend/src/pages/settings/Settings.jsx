@@ -29,6 +29,7 @@ import {
   updateEmailRequest,
 } from "../../api/auth";
 import { getSettings, updateSettings } from "../../api/settings";
+import { extractApiErrors } from "../../utils/formatters";
 
 // --------------------------------------------------
 // CONSTANTS
@@ -170,27 +171,6 @@ function validateForm(form) {
   return errors;
 }
 
-function extractApiErrors(err) {
-  const errorBody = err.response?.data?.error;
-  const fieldErrors = {};
-
-  if (errorBody?.fields && typeof errorBody.fields === "object") {
-    for (const [key, message] of Object.entries(errorBody.fields)) {
-      fieldErrors[key] = String(message);
-    }
-  }
-
-  const message =
-    errorBody?.message ||
-    (typeof err.response?.data?.detail === "string"
-      ? err.response.data.detail
-      : null) ||
-    err.message ||
-    "Unable to process settings request.";
-
-  return { message, fieldErrors };
-}
-
 // --------------------------------------------------
 // SUB-COMPONENTS
 // --------------------------------------------------
@@ -199,7 +179,10 @@ function SectionCard({ icon: Icon, title, description, children }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
       <div className="mb-4 flex items-start gap-3 border-b border-slate-100 pb-3.5">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EEF1FF] text-[#3144D3]">
+        <div
+          aria-hidden="true"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EEF1FF] text-[#3144D3]"
+        >
           <Icon size={18} />
         </div>
 
@@ -226,7 +209,7 @@ function PreferenceToggle({
   disabled,
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200/80 bg-slate-50/50 p-3.5">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200/80 bg-slate-50/50 p-3.5 sm:flex-nowrap sm:gap-4">
       <div className="min-w-0">
         <label
           htmlFor={id}
@@ -551,9 +534,12 @@ function Settings() {
 
   if (loading) {
     return (
-      <div className="w-full space-y-4 px-4 py-4 min-[769px]:px-7">
-        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-2xs">
-          <span className="data-table__spinner" />
+      <div className="w-full space-y-4 px-4 py-4 lg:px-7">
+        <div
+          role="status"
+          className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-2xs"
+        >
+          <span className="data-table__spinner" aria-hidden="true" />
           <span>Loading system settings...</span>
         </div>
       </div>
@@ -562,7 +548,7 @@ function Settings() {
 
   if (loadError) {
     return (
-      <div className="w-full space-y-4 px-4 py-4 min-[769px]:px-7">
+      <div className="w-full space-y-4 px-4 py-4 lg:px-7">
         <div
           role="alert"
           className="flex flex-col justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 sm:flex-row sm:items-center"
@@ -583,7 +569,7 @@ function Settings() {
   }
 
   return (
-    <div className="w-full space-y-4 px-4 py-3.5 min-[769px]:px-7 min-[769px]:py-4">
+    <div className="w-full space-y-4 px-4 py-3.5 lg:px-7 lg:py-4">
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         {/* PAGE DESCRIPTION */}
 
