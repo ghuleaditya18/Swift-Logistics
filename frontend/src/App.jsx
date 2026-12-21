@@ -15,6 +15,8 @@ import Button from "./components/common/Button";
 import Login from "./pages/auth/Login";
 import Dashboard from "./pages/dashboard/Dashboard";
 import Users from "./pages/users/Users";
+import Orders from "./pages/orders/Orders";
+import NewOrder from "./pages/orders/NewOrder";
 import Settings from "./pages/settings/Settings";
 import AuditLog from "./pages/auditLog/AuditLog";
 import DialogTest from "./pages/dashboard/DialogTest";
@@ -159,7 +161,16 @@ function App() {
               path="/orders"
               element={
                 <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
-                  <ModulePlaceholder />
+                  <Orders />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/orders/new"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <NewOrder />
                 </ProtectedRoute>
               }
             />

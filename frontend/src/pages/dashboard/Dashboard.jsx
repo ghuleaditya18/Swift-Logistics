@@ -106,7 +106,7 @@ function KpiCard({ title, value, icon: Icon, cardClass, iconClass, loading }) {
 
 function Dashboard() {
   const navigate = useNavigate();
-  const { user, role } = useAuth();
+  const { role } = useAuth();
   const isAdmin = role === "admin";
 
   const [loading, setLoading] = useState(isAdmin);

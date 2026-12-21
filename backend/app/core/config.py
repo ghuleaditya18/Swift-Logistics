@@ -40,6 +40,21 @@ class Settings(BaseSettings):
         gt=0,
     )
 
+    DISTANCE_PROVIDER: str = "haversine"
+    MAPS_PROVIDER_BASE_URL: str | None = None
+    MAPS_PROVIDER_API_KEY: str | None = None
+    MAPS_PROVIDER_TIMEOUT_SECONDS: float = Field(
+        default=5.0,
+        gt=0,
+    )
+
+    GEOCODING_PROVIDER: str | None = None
+    GEOCODING_BASE_URL: str | None = None
+    GEOCODING_API_KEY: str | None = None
+
+    GEOAPIFY_API_KEY: str | None = None
+    GEOAPIFY_ROUTING_MODE: str = "drive"
+
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",

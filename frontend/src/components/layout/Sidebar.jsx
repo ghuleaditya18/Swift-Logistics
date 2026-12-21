@@ -15,6 +15,7 @@ import {
   Menu,
   X,
   LogOut,
+  PlusCircle,
 } from "lucide-react";
 
 // --------------------------------------------------
@@ -33,6 +34,7 @@ const navigationByRole = {
       title: "Operations",
       items: [
         { label: "Orders", path: "/orders", icon: Package },
+        { label: "New Order", path: "/orders/new", icon: PlusCircle },
         { label: "Live Map", path: "/live-map", icon: MapPin },
         { label: "Drivers", path: "/drivers", icon: Truck },
       ],
@@ -66,6 +68,7 @@ const navigationByRole = {
       title: "Operations",
       items: [
         { label: "Orders", path: "/orders", icon: Package },
+        { label: "New Order", path: "/orders/new", icon: PlusCircle },
         { label: "Live Map", path: "/live-map", icon: MapPin },
       ],
     },
@@ -206,7 +209,7 @@ function Sidebar({
                 <NavLink
                   key={item.path}
                   to={item.path}
-                  end={item.path === "/dashboard"}
+                  end={item.path === "/dashboard" || item.path === "/orders"}
                   onClick={onClose}
                   title={isCollapsedView ? item.label : undefined}
                   aria-label={isCollapsedView ? item.label : undefined}

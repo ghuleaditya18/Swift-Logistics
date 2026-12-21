@@ -10,6 +10,7 @@ import "./layout.css";
 const pageTitles = {
   "/dashboard": "Dashboard",
   "/orders": "Orders",
+  "/orders/new": "New Order",
   "/live-map": "Live Map",
   "/drivers": "Drivers",
   "/invoices": "Invoices",

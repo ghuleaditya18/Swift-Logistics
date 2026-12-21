@@ -13,6 +13,7 @@ const ROLE_ROUTE_ALLOWLIST = {
   admin: [
     "/dashboard",
     "/orders",
+    "/orders/new",
     "/live-map",
     "/invoices",
     "/reports",
@@ -26,6 +27,7 @@ const ROLE_ROUTE_ALLOWLIST = {
   dispatcher: [
     "/dashboard",
     "/orders",
+    "/orders/new",
     "/live-map",
     "/invoices",
     "/reports",
