@@ -2,6 +2,7 @@ import asyncio
 import random
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -17,7 +18,13 @@ from app.config import settings
 from app.core.security import hash_password
 from app.database import Base, get_db
 from app.main import app
-from app.models.customer import Customer, CustomerSource, CustomerStatus
+from app.models.customer import (
+    Customer,
+    CustomerPriority,
+    CustomerSource,
+    CustomerStatus,
+)
+from app.models.customer_details import CustomerTag, Tag
 from app.models.system import AuditLog, RefreshToken
 from app.models.user import User, UserRole
 from app.schemas.customer import CustomerUpdateRequest
@@ -517,6 +524,282 @@ def test_customer_auth_and_rbac_permissions():
                     session_factory,
                     customer_ids=customer_ids,
                     user_ids=[mgr_id, agt1_id, agt2_id],
+                )
+
+    asyncio.run(scenario())
+
+
+def test_customer_list_pagination_search_filters_sorting_and_rbac():
+    async def scenario():
+        suffix = uuid.uuid4().hex[:8]
+        admin_email = f"lst-adm-{suffix}@swift.example"
+        mgr_email = f"lst-mgr-{suffix}@swift.example"
+        agt_email = f"lst-agt-{suffix}@swift.example"
+        tag_name = f"ColdChain-{suffix}"
+        now = datetime.now(timezone.utc)
+
+        digits = []
+        while len(digits) < 3:
+            candidate = _random_indian_10_digits()
+            if candidate not in digits:
+                digits.append(candidate)
+
+        async with _test_client_with_clean_db() as (client, session_factory):
+            admin_id = await _create_user(session_factory, admin_email, UserRole.ADMIN)
+            mgr_id = await _create_user(session_factory, mgr_email, UserRole.MANAGER)
+            agt_id = await _create_user(session_factory, agt_email, UserRole.AGENT)
+
+            c1_id, c2_id, c3_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            tag_id = uuid.uuid4()
+            customer_ids = [c1_id, c2_id, c3_id]
+
+            async with session_factory() as session:
+                session.add(Tag(id=tag_id, name=tag_name))
+                session.add_all(
+                    [
+                        Customer(
+                            id=c1_id,
+                            name=f"Alpha Freight {suffix}",
+                            phone=f"+91{digits[0]}",
+                            email=f"alpha-{suffix}@example.com",
+                            company=f"AlphaCorp {suffix}",
+                            source=CustomerSource.WEBSITE,
+                            status=CustomerStatus.ACTIVE,
+                            priority=CustomerPriority.VIP,
+                            owner_id=admin_id,
+                            last_contact_at=now - timedelta(days=30),
+                            version=1,
+                        ),
+                        Customer(
+                            id=c2_id,
+                            name=f"Beta Cargo {suffix}",
+                            phone=f"+91{digits[1]}",
+                            email=f"beta-{suffix}@example.com",
+                            company=f"BetaLogistics {suffix}",
+                            source=CustomerSource.CALL,
+                            status=CustomerStatus.INACTIVE,
+                            priority=CustomerPriority.HIGH,
+                            owner_id=mgr_id,
+                            last_contact_at=now - timedelta(days=5),
+                            version=1,
+                        ),
+                        Customer(
+                            id=c3_id,
+                            name=f"Gamma Express {suffix}",
+                            phone=f"+91{digits[2]}",
+                            email=f"gamma-{suffix}@example.com",
+                            company=f"GammaShip {suffix}",
+                            source=CustomerSource.REFERRAL,
+                            status=CustomerStatus.ACTIVE,
+                            priority=CustomerPriority.NORMAL,
+                            owner_id=agt_id,
+                            last_contact_at=now - timedelta(days=60),
+                            version=1,
+                        ),
+                    ]
+                )
+                await session.flush()
+                session.add(CustomerTag(customer_id=c1_id, tag_id=tag_id))
+                await session.commit()
+
+            try:
+                # Unauthenticated -> 401
+                assert (await client.get("/api/customers")).status_code == 401
+
+                # All 3 roles can list customers
+                for email in (admin_email, mgr_email, agt_email):
+                    tok = await _login(client, email)
+                    hdr = {"Authorization": f"Bearer {tok['access_token']}"}
+                    resp = await client.get(
+                        "/api/customers", headers=hdr, params={"q": suffix}
+                    )
+                    assert resp.status_code == 200, resp.text
+                    data = resp.json()
+                    assert data["total"] == 3
+                    assert data["page"] == 1
+                    assert data["pages"] == 1
+                    assert len(data["items"]) == 3
+
+                adm_tok = await _login(client, admin_email)
+                hdr = {"Authorization": f"Bearer {adm_tok['access_token']}"}
+
+                # Pagination + max page_size enforcement
+                p1 = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={
+                            "q": suffix,
+                            "page": 1,
+                            "page_size": 2,
+                            "sort_by": "name",
+                            "sort_order": "asc",
+                        },
+                    )
+                ).json()
+                assert p1["total"] == 3
+                assert p1["pages"] == 2
+                assert len(p1["items"]) == 2
+                assert p1["items"][0]["name"].startswith("Alpha")
+                assert p1["items"][1]["name"].startswith("Beta")
+
+                p2 = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={
+                            "q": suffix,
+                            "page": 2,
+                            "page_size": 2,
+                            "sort_by": "name",
+                            "sort_order": "asc",
+                        },
+                    )
+                ).json()
+                assert len(p2["items"]) == 1
+                assert p2["items"][0]["name"].startswith("Gamma")
+
+                assert (
+                    await client.get(
+                        "/api/customers", headers=hdr, params={"page_size": 101}
+                    )
+                ).status_code == 422
+
+                # Global search across phone, email, and company
+                by_phone = (
+                    await client.get(
+                        "/api/customers", headers=hdr, params={"q": digits[1]}
+                    )
+                ).json()
+                assert by_phone["total"] == 1
+                assert by_phone["items"][0]["id"] == str(c2_id)
+
+                by_email = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": f"gamma-{suffix}@"},
+                    )
+                ).json()
+                assert by_email["total"] == 1
+                assert by_email["items"][0]["id"] == str(c3_id)
+
+                by_company = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": f"AlphaCorp {suffix}"},
+                    )
+                ).json()
+                assert by_company["total"] == 1
+                assert by_company["items"][0]["id"] == str(c1_id)
+
+                # Filter: status
+                by_status = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": suffix, "status": "inactive"},
+                    )
+                ).json()
+                assert by_status["total"] == 1
+                assert by_status["items"][0]["id"] == str(c2_id)
+
+                # Filter: priority
+                by_priority = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": suffix, "priority": "vip"},
+                    )
+                ).json()
+                assert by_priority["total"] == 1
+                assert by_priority["items"][0]["id"] == str(c1_id)
+
+                # Filter: tag (name)
+                by_tag = (
+                    await client.get(
+                        "/api/customers", headers=hdr, params={"tag": tag_name}
+                    )
+                ).json()
+                assert by_tag["total"] == 1
+                assert by_tag["items"][0]["id"] == str(c1_id)
+                assert tag_name in by_tag["items"][0]["tags"]
+
+                # Filter: owner (UUID and email)
+                by_owner_id = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": suffix, "owner": str(agt_id)},
+                    )
+                ).json()
+                assert by_owner_id["total"] == 1
+                assert by_owner_id["items"][0]["id"] == str(c3_id)
+
+                by_owner_email = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": suffix, "owner": mgr_email},
+                    )
+                ).json()
+                assert by_owner_email["total"] == 1
+                assert by_owner_email["items"][0]["id"] == str(c2_id)
+
+                # Filter: contacted_before
+                cutoff = (now - timedelta(days=20)).date().isoformat()
+                by_contacted = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"q": suffix, "contacted_before": cutoff},
+                    )
+                ).json()
+                assert by_contacted["total"] == 2
+                returned_ids = {item["id"] for item in by_contacted["items"]}
+                assert returned_ids == {str(c1_id), str(c3_id)}
+
+                # Sorting: desc & invalid sort allowlist rejection (422)
+                desc_resp = (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={
+                            "q": suffix,
+                            "sort_by": "name",
+                            "sort_order": "desc",
+                        },
+                    )
+                ).json()
+                assert desc_resp["items"][0]["name"].startswith("Gamma")
+
+                assert (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"sort_by": "password_hash"},
+                    )
+                ).status_code == 422
+
+                assert (
+                    await client.get(
+                        "/api/customers",
+                        headers=hdr,
+                        params={"sort_order": "sideways"},
+                    )
+                ).status_code == 422
+            finally:
+                async with session_factory() as session:
+                    await session.execute(
+                        delete(CustomerTag).where(CustomerTag.tag_id == tag_id)
+                    )
+                    await session.execute(delete(Tag).where(Tag.id == tag_id))
+                    await session.commit()
+                await _cleanup_customer_test_data(
+                    session_factory,
+                    customer_ids=customer_ids,
+                    user_ids=[admin_id, mgr_id, agt_id],
                 )
 
     asyncio.run(scenario())

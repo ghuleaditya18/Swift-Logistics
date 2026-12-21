@@ -1,15 +1,23 @@
+import math
+from datetime import date, datetime, time, timezone
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.models.customer import Customer, CustomerStatus
+from app.models.customer import Customer, CustomerPriority, CustomerStatus
+from app.models.customer_details import CustomerTag, Tag
 from app.models.system import Setting
 from app.models.user import User, UserRole
-from app.schemas.customer import CustomerCreateRequest, CustomerUpdateRequest
+from app.schemas.customer import (
+    CustomerCreateRequest,
+    CustomerListItemResponse,
+    CustomerListResponse,
+    CustomerUpdateRequest,
+)
 from app.services.audit_service import record_audit_log
 from app.utils.phone import normalize_phone_number
 
@@ -17,6 +25,193 @@ CONCURRENCY_CONFLICT_DETAIL = (
     "Customer record was modified by another user. Please refresh and try again."
 )
 DUPLICATE_PHONE_DETAIL = "A customer with this phone number already exists"
+
+ALLOWED_SORT_FIELDS = {
+    "created_at": Customer.created_at,
+    "updated_at": Customer.updated_at,
+    "name": Customer.name,
+    "company": Customer.company,
+    "priority": Customer.priority,
+    "status": Customer.status,
+    "last_contact_at": Customer.last_contact_at,
+}
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _try_parse_uuid(value: str) -> UUID | None:
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _normalize_date_upper_bound(value: date | datetime) -> datetime:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+    return datetime.combine(value, time.max, tzinfo=timezone.utc)
+
+
+async def list_customers(
+    db: AsyncSession,
+    *,
+    q: str | None = None,
+    status: CustomerStatus | None = None,
+    priority: CustomerPriority | None = None,
+    tag: str | None = None,
+    owner: str | None = None,
+    contacted_before: date | datetime | None = None,
+    sort_by: str = "created_at",
+    sort_order: str = "desc",
+    page: int = 1,
+    page_size: int = 20,
+) -> CustomerListResponse:
+    """List customers with pagination, global search, filters, and safe sorting."""
+    sort_column = ALLOWED_SORT_FIELDS.get(sort_by)
+    if sort_column is None:
+        allowed = ", ".join(sorted(ALLOWED_SORT_FIELDS.keys()))
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid sort_by field '{sort_by}'. Allowed: {allowed}",
+        )
+
+    normalized_order = sort_order.strip().lower()
+    if normalized_order not in {"asc", "desc"}:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid sort_order. Allowed: asc, desc",
+        )
+
+    filters = []
+    needs_owner_join = False
+
+    if q and q.strip():
+        pattern = f"%{_escape_like(q.strip())}%"
+        filters.append(
+            or_(
+                Customer.name.ilike(pattern, escape="\\"),
+                Customer.phone.ilike(pattern, escape="\\"),
+                Customer.email.ilike(pattern, escape="\\"),
+                Customer.company.ilike(pattern, escape="\\"),
+            )
+        )
+
+    if status is not None:
+        filters.append(Customer.status == status)
+
+    if priority is not None:
+        filters.append(Customer.priority == priority)
+
+    if tag and tag.strip():
+        raw_tag = tag.strip()
+        tag_uuid = _try_parse_uuid(raw_tag)
+        tag_match = (
+            Tag.id == tag_uuid
+            if tag_uuid is not None
+            else func.lower(Tag.name) == raw_tag.lower()
+        )
+        filters.append(
+            exists(
+                select(1)
+                .select_from(CustomerTag)
+                .join(Tag, Tag.id == CustomerTag.tag_id)
+                .where(CustomerTag.customer_id == Customer.id, tag_match)
+            )
+        )
+
+    if owner and owner.strip():
+        raw_owner = owner.strip()
+        owner_uuid = _try_parse_uuid(raw_owner)
+        if owner_uuid is not None:
+            filters.append(Customer.owner_id == owner_uuid)
+        else:
+            needs_owner_join = True
+            owner_pattern = f"%{_escape_like(raw_owner)}%"
+            filters.append(User.email.ilike(owner_pattern, escape="\\"))
+
+    if contacted_before is not None:
+        bound = _normalize_date_upper_bound(contacted_before)
+        filters.append(Customer.last_contact_at <= bound)
+
+    where_clause = and_(*filters) if filters else None
+
+    count_stmt = select(func.count()).select_from(Customer)
+    if needs_owner_join:
+        count_stmt = count_stmt.outerjoin(User, Customer.owner_id == User.id)
+    if where_clause is not None:
+        count_stmt = count_stmt.where(where_clause)
+    total = int(await db.scalar(count_stmt) or 0)
+
+    pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    offset = (page - 1) * page_size
+
+    primary_order = (
+        sort_column.asc().nulls_last()
+        if normalized_order == "asc"
+        else sort_column.desc().nulls_last()
+    )
+
+    rows_stmt = (
+        select(Customer, User.email)
+        .outerjoin(User, Customer.owner_id == User.id)
+        .order_by(primary_order, Customer.id.desc())
+        .offset(offset)
+        .limit(page_size)
+    )
+    if where_clause is not None:
+        rows_stmt = rows_stmt.where(where_clause)
+
+    rows = (await db.execute(rows_stmt)).all()
+
+    customer_ids = [customer.id for customer, _ in rows]
+    tags_by_customer: dict[UUID, list[str]] = {}
+    if customer_ids:
+        tag_rows = (
+            await db.execute(
+                select(CustomerTag.customer_id, Tag.name)
+                .join(Tag, Tag.id == CustomerTag.tag_id)
+                .where(CustomerTag.customer_id.in_(customer_ids))
+                .order_by(Tag.name.asc())
+            )
+        ).all()
+        for customer_id, tag_name in tag_rows:
+            tags_by_customer.setdefault(customer_id, []).append(tag_name)
+
+    items = [
+        CustomerListItemResponse(
+            id=customer.id,
+            name=customer.name,
+            phone=customer.phone,
+            email=customer.email,
+            company=customer.company,
+            source=customer.source,
+            status=customer.status,
+            priority=customer.priority,
+            priority_override=customer.priority_override,
+            owner_id=customer.owner_id,
+            merged_into_id=customer.merged_into_id,
+            last_contact_at=customer.last_contact_at,
+            opted_out=customer.opted_out,
+            version=customer.version,
+            created_at=customer.created_at,
+            updated_at=customer.updated_at,
+            owner_email=owner_email,
+            tags=tags_by_customer.get(customer.id, []),
+        )
+        for customer, owner_email in rows
+    ]
+
+    return CustomerListResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=pages,
+    )
 
 
 async def _get_default_country_code(db: AsyncSession) -> str:

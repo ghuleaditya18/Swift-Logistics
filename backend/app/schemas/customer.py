@@ -117,3 +117,16 @@ class CustomerResponse(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+
+
+class CustomerListItemResponse(CustomerResponse):
+    owner_email: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class CustomerListResponse(BaseModel):
+    items: list[CustomerListItemResponse]
+    total: int
+    page: int
+    page_size: int
+    pages: int
