@@ -1,15 +1,31 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     EmailStr,
     Field,
     field_validator,
     model_validator,
 )
 
-from app.models.enums import UserRole, VehicleType
-from datetime import datetime
+from app.models.enums import DriverStatus, UserRole, VehicleType
+
+
+def normalize_full_name(value: object, *, allow_none: bool) -> str | None:
+    if value is None:
+        if allow_none:
+            return None
+        raise ValueError("Full name is required.")
+    if not isinstance(value, str):
+        raise ValueError("Full name must be text.")
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("Full name is required.")
+    if len(stripped) > 120:
+        raise ValueError("Full name cannot exceed 120 characters.")
+    return stripped
 
 
 class DriverDetails(BaseModel):
@@ -17,13 +33,37 @@ class DriverDetails(BaseModel):
     vehicle_type: VehicleType
     vehicle_no: str = Field(min_length=3, max_length=30)
 
+    @field_validator("licence_no", "vehicle_no", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class UserDriverSummary(BaseModel):
+    id: UUID
+    licence_no: str
+    vehicle_type: VehicleType
+    vehicle_no: str
+    status: DriverStatus
+    is_verified: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
 
 class UserCreate(BaseModel):
+    full_name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     password: str = Field(min_length=10, max_length=72)
     role: UserRole
     is_active: bool = True
     driver_details: DriverDetails | None = None
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def validate_full_name(cls, value):
+        return normalize_full_name(value, allow_none=False)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -55,10 +95,16 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=120)
     email: EmailStr | None = None
     role: UserRole | None = None
     is_active: bool | None = None
     driver_details: DriverDetails | None = None
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def validate_full_name(cls, value):
+        return normalize_full_name(value, allow_none=False)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -70,12 +116,14 @@ class UserUpdate(BaseModel):
 
 class UserListItem(BaseModel):
     id: UUID
+    full_name: str | None = None
     email: EmailStr
     role: UserRole
     is_active: bool
     created_at: datetime
+    driver_details: UserDriverSummary | None = None
 
-    model_config = {"from_attributes": True}
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserSummary(BaseModel):

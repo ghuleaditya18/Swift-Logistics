@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
+import inspect
 import math
 from typing import Any, Protocol
 
 import httpx
 
 from app.core.config import settings
+from app.models.enums import VehicleType
 
 
 EARTH_RADIUS_KM = 6371.0
@@ -16,12 +18,170 @@ GEOAPIFY_ROUTING_URL = "https://api.geoapify.com/v1/routing"
 VALID_GEOAPIFY_MODES = {
     "drive",
     "truck",
+    "light_truck",
+    "medium_truck",
+    "heavy_truck",
     "bicycle",
     "walk",
     "transit",
     "scooter",
     "motorcycle",
 }
+MOTORIZED_GEOAPIFY_MODES = frozenset(
+    {
+        "drive",
+        "truck",
+        "light_truck",
+        "medium_truck",
+        "heavy_truck",
+        "scooter",
+        "motorcycle",
+    }
+)
+VALID_TRAFFIC_MODELS = frozenset({"free_flow", "approximated"})
+
+
+@dataclass(frozen=True, slots=True)
+class VehicleSpecs:
+    """Optional physical vehicle specs when available from future fleet data."""
+
+    weight_kg: Decimal | None = None
+    height_m: Decimal | None = None
+    width_m: Decimal | None = None
+    length_m: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingProfileSelection:
+    mode: str
+    label: str
+    traffic_supported: bool
+    specs_verified: bool
+    notes: str | None = None
+
+
+def is_traffic_model_supported(mode: str | None) -> bool:
+    clean_mode = (mode or "").strip().lower()
+    return clean_mode in MOTORIZED_GEOAPIFY_MODES
+
+
+def select_routing_profile(
+    vehicle_type: VehicleType | str | None = None,
+    *,
+    vehicle_specs: VehicleSpecs | None = None,
+    default_mode: str = "drive",
+) -> RoutingProfileSelection:
+    """Select Geoapify routing mode without inventing unverified vehicle dimensions."""
+    clean_default = (default_mode or "drive").strip().lower()
+    if clean_default not in VALID_GEOAPIFY_MODES:
+        clean_default = "drive"
+
+    if vehicle_type is None:
+        label = (
+            "Estimated car travel time"
+            if clean_default == "drive"
+            else f"Estimated {clean_default.replace('_', ' ')} travel time"
+        )
+        return RoutingProfileSelection(
+            mode=clean_default,
+            label=label,
+            traffic_supported=is_traffic_model_supported(clean_default),
+            specs_verified=True,
+        )
+
+    vtype = (
+        vehicle_type.value
+        if isinstance(vehicle_type, VehicleType)
+        else str(vehicle_type).strip().lower()
+    )
+
+    if vtype == VehicleType.MOTORCYCLE.value:
+        return RoutingProfileSelection(
+            mode="motorcycle",
+            label="Estimated motorcycle travel time",
+            traffic_supported=True,
+            specs_verified=True,
+        )
+
+    if vtype == VehicleType.CAR.value:
+        return RoutingProfileSelection(
+            mode="drive",
+            label="Estimated car travel time",
+            traffic_supported=True,
+            specs_verified=True,
+        )
+
+    if vtype == VehicleType.BICYCLE.value:
+        return RoutingProfileSelection(
+            mode="bicycle",
+            label="Estimated bicycle travel time",
+            traffic_supported=False,
+            specs_verified=True,
+        )
+
+    if vtype == VehicleType.VAN.value:
+        if (
+            vehicle_specs is not None
+            and vehicle_specs.weight_kg is not None
+            and vehicle_specs.height_m is not None
+            and vehicle_specs.weight_kg <= Decimal("3500")
+            and vehicle_specs.height_m <= Decimal("3.2")
+        ):
+            return RoutingProfileSelection(
+                mode="light_truck",
+                label="Estimated van travel time",
+                traffic_supported=True,
+                specs_verified=True,
+            )
+        return RoutingProfileSelection(
+            mode=clean_default,
+            label="Estimated car travel time",
+            traffic_supported=is_traffic_model_supported(clean_default),
+            specs_verified=False,
+            notes=(
+                "Van dimensions and weight are not defined; "
+                "using default car routing profile."
+            ),
+        )
+
+    if vtype == VehicleType.TRUCK.value:
+        if (
+            vehicle_specs is not None
+            and vehicle_specs.weight_kg is not None
+            and vehicle_specs.height_m is not None
+        ):
+            if (
+                vehicle_specs.weight_kg <= Decimal("3500")
+                and vehicle_specs.height_m <= Decimal("3.2")
+            ):
+                truck_mode = "light_truck"
+            elif vehicle_specs.weight_kg <= Decimal("7500"):
+                truck_mode = "medium_truck"
+            else:
+                truck_mode = "heavy_truck"
+            return RoutingProfileSelection(
+                mode=truck_mode,
+                label="Estimated truck travel time",
+                traffic_supported=True,
+                specs_verified=True,
+            )
+        return RoutingProfileSelection(
+            mode=clean_default,
+            label="Estimated car travel time",
+            traffic_supported=is_traffic_model_supported(clean_default),
+            specs_verified=False,
+            notes=(
+                "Truck dimensions and weight are not defined; "
+                "using default car routing profile."
+            ),
+        )
+
+    return RoutingProfileSelection(
+        mode=clean_default,
+        label="Estimated car travel time",
+        traffic_supported=is_traffic_model_supported(clean_default),
+        specs_verified=False,
+    )
 
 
 class DistanceProviderError(Exception):
@@ -36,6 +196,8 @@ class DistanceResult:
     fallback_used: bool
     duration_seconds: int | None = None
     route_geometry: list[list[float]] | None = None
+    routing_mode: str | None = None
+    traffic_model: str | None = None
 
 
 class DistanceProvider(Protocol):
@@ -183,14 +345,21 @@ class GeoapifyDistanceProvider:
         *,
         api_key: str,
         routing_mode: str = "drive",
+        traffic_model: str = "approximated",
         timeout_seconds: float = 6.0,
         base_url: str = GEOAPIFY_ROUTING_URL,
         provider_name: str = "geoapify",
     ):
         clean_mode = (routing_mode or "drive").strip().lower()
+        clean_traffic = (traffic_model or "approximated").strip().lower()
         self.api_key = api_key
         self.routing_mode = (
             clean_mode if clean_mode in VALID_GEOAPIFY_MODES else "drive"
+        )
+        self.traffic_model = (
+            clean_traffic
+            if clean_traffic in VALID_TRAFFIC_MODELS
+            else "approximated"
         )
         self.timeout_seconds = timeout_seconds
         self.base_url = base_url.rstrip("/")
@@ -257,16 +426,32 @@ class GeoapifyDistanceProvider:
         pickup_lng: Decimal,
         drop_lat: Decimal,
         drop_lng: Decimal,
+        *,
+        routing_mode: str | None = None,
     ) -> DistanceResult:
         p_lat, p_lng = validate_coordinates(pickup_lat, pickup_lng, label="pickup")
         d_lat, d_lng = validate_coordinates(drop_lat, drop_lng, label="drop")
 
+        clean_override = (routing_mode or "").strip().lower()
+        effective_mode = (
+            clean_override
+            if clean_override in VALID_GEOAPIFY_MODES
+            else self.routing_mode
+        )
+        applied_traffic = (
+            self.traffic_model
+            if is_traffic_model_supported(effective_mode)
+            else None
+        )
+
         params = {
             "waypoints": f"{p_lat},{p_lng}|{d_lat},{d_lng}",
-            "mode": self.routing_mode,
+            "mode": effective_mode,
             "format": "json",
             "apiKey": self.api_key,
         }
+        if applied_traffic is not None:
+            params["traffic"] = applied_traffic
 
         try:
             async with httpx.AsyncClient(
@@ -302,6 +487,8 @@ class GeoapifyDistanceProvider:
             fallback_used=False,
             duration_seconds=duration_seconds,
             route_geometry=route_geometry,
+            routing_mode=effective_mode,
+            traffic_model=applied_traffic,
         )
 
 
@@ -418,12 +605,16 @@ class FakeDistanceProvider:
         distance_km: Decimal = Decimal("12.40"),
         duration_seconds: int | None = None,
         route_geometry: list[list[float]] | None = None,
+        routing_mode: str | None = None,
+        traffic_model: str | None = None,
         error: Exception | None = None,
         provider_name: str = "fake_maps",
     ):
         self.distance_km = _quantize_distance(Decimal(str(distance_km)))
         self.duration_seconds = duration_seconds
         self.route_geometry = route_geometry
+        self.routing_mode = routing_mode
+        self.traffic_model = traffic_model
         self.error = error
         self.provider_name = provider_name
 
@@ -433,12 +624,25 @@ class FakeDistanceProvider:
         pickup_lng: Decimal,
         drop_lat: Decimal,
         drop_lng: Decimal,
+        *,
+        routing_mode: str | None = None,
     ) -> DistanceResult:
         validate_coordinates(pickup_lat, pickup_lng, label="pickup")
         validate_coordinates(drop_lat, drop_lng, label="drop")
 
         if self.error is not None:
             raise self.error
+
+        effective_mode = routing_mode or self.routing_mode
+        effective_traffic = self.traffic_model
+        if (
+            effective_traffic is None
+            and self.provider_name == "geoapify"
+            and is_traffic_model_supported(effective_mode or "drive")
+        ):
+            effective_traffic = settings.GEOAPIFY_TRAFFIC_MODEL
+        if effective_mode and not is_traffic_model_supported(effective_mode):
+            effective_traffic = None
 
         return DistanceResult(
             distance_km=self.distance_km,
@@ -447,6 +651,8 @@ class FakeDistanceProvider:
             fallback_used=False,
             duration_seconds=self.duration_seconds,
             route_geometry=self.route_geometry,
+            routing_mode=effective_mode,
+            traffic_model=effective_traffic,
         )
 
 
@@ -469,18 +675,30 @@ class DistanceService:
         pickup_lng: Decimal | float | str,
         drop_lat: Decimal | float | str,
         drop_lng: Decimal | float | str,
+        *,
+        routing_mode: str | None = None,
     ) -> DistanceResult:
         p_lat, p_lng = validate_coordinates(pickup_lat, pickup_lng, label="pickup")
         d_lat, d_lng = validate_coordinates(drop_lat, drop_lng, label="drop")
 
         if self.primary_provider is not None:
             try:
-                result = await self.primary_provider.get_distance_km(
-                    p_lat,
-                    p_lng,
-                    d_lat,
-                    d_lng,
-                )
+                sig = inspect.signature(self.primary_provider.get_distance_km)
+                if routing_mode is not None and "routing_mode" in sig.parameters:
+                    result = await self.primary_provider.get_distance_km(
+                        p_lat,
+                        p_lng,
+                        d_lat,
+                        d_lng,
+                        routing_mode=routing_mode,
+                    )
+                else:
+                    result = await self.primary_provider.get_distance_km(
+                        p_lat,
+                        p_lng,
+                        d_lat,
+                        d_lng,
+                    )
                 if (
                     not result.distance_km.is_finite()
                     or result.distance_km < Decimal("0")
@@ -521,6 +739,7 @@ def build_distance_service() -> DistanceService:
         primary = GeoapifyDistanceProvider(
             api_key=geoapify_key,
             routing_mode=settings.GEOAPIFY_ROUTING_MODE,
+            traffic_model=settings.GEOAPIFY_TRAFFIC_MODEL,
             timeout_seconds=settings.MAPS_PROVIDER_TIMEOUT_SECONDS,
         )
     else:

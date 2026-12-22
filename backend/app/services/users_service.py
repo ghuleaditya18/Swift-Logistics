@@ -1,9 +1,10 @@
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.security import hash_password
 from app.models.user import User
@@ -12,6 +13,34 @@ from app.models.enums import UserRole
 from app.models.refresh_token import RefreshToken
 from app.schemas.users import UserCreate, UserUpdate
 from app.services.audit_service import record_audit_log
+
+
+def _serialize_user(user: User) -> dict:
+    driver_summary = None
+    if user.driver is not None:
+        driver_summary = {
+            "id": user.driver.id,
+            "licence_no": user.driver.licence_no,
+            "vehicle_type": user.driver.vehicle_type,
+            "vehicle_no": user.driver.vehicle_no,
+            "status": user.driver.status,
+            "is_verified": user.driver.is_verified,
+        }
+    return {
+        "id": user.id,
+        "full_name": user.full_name,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+        "created_at": user.created_at,
+        "driver_details": driver_summary,
+    }
+
+
+def _display_user_ref(user: User) -> str:
+    if user.full_name:
+        return f"{user.full_name} ({user.email})"
+    return user.email
 
 
 async def list_users(
@@ -29,8 +58,12 @@ async def list_users(
     query = select(User)
 
     if search:
+        term = f"%{search.strip()}%"
         query = query.where(
-            User.email.ilike(f"%{search.strip()}%")
+            or_(
+                User.full_name.ilike(term),
+                User.email.ilike(term),
+            )
         )
 
     if role is not None:
@@ -89,13 +122,16 @@ async def list_users(
 
     result = await db.execute(
         query
+        .options(selectinload(User.driver))
         .order_by(User.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
 
+    users = result.scalars().all()
+
     return {
-        "items": result.scalars().all(),
+        "items": [_serialize_user(user) for user in users],
         "total": total or 0,
         "page": page,
         "page_size": page_size,
@@ -130,6 +166,7 @@ async def create_user(
     request_id: str | None = None,
 ):
     user = User(
+        full_name=payload.full_name,
         email=str(payload.email).lower(),
         password_hash=hash_password(payload.password),
         role=payload.role,
@@ -142,6 +179,7 @@ async def create_user(
         await db.flush()
 
         audit_values: dict[str, object] = {
+            "full_name": user.full_name,
             "email": user.email,
             "role": user.role.value,
             "is_active": user.is_active,
@@ -184,7 +222,10 @@ async def create_user(
             action="CREATE",
             entity_type=audit_entity_type,
             entity_id=audit_entity_id,
-            description=f"Created {user.role.value} account ({user.email}).",
+            description=(
+                f"Created {user.role.value} account for "
+                f"{_display_user_ref(user)}."
+            ),
             old_values=None,
             new_values=audit_values,
             ip_address=ip_address,
@@ -192,7 +233,12 @@ async def create_user(
         )
 
         await db.commit()
-        await db.refresh(user)
+        result = await db.execute(
+            select(User)
+            .options(selectinload(User.driver))
+            .where(User.id == user.id)
+        )
+        refreshed_user = result.scalar_one()
 
     except IntegrityError:
         await db.rollback()
@@ -206,7 +252,7 @@ async def create_user(
         await db.rollback()
         raise
 
-    return user
+    return _serialize_user(refreshed_user)
 
 
 async def protect_last_active_admin(
@@ -263,6 +309,7 @@ async def update_user(
     )
 
     old_snapshot: dict[str, object] = {
+        "full_name": user.full_name,
         "email": user.email,
         "role": user.role.value,
         "is_active": user.is_active,
@@ -296,6 +343,10 @@ async def update_user(
     driver_details = updates.pop("driver_details", None)
 
     try:
+        # Update full name.
+        if "full_name" in updates and updates["full_name"] is not None:
+            user.full_name = updates["full_name"]
+
         # Update email.
         if updates.get("email") is not None:
             user.email = str(updates["email"]).lower()
@@ -347,6 +398,7 @@ async def update_user(
             )
 
         new_snapshot: dict[str, object] = {
+            "full_name": user.full_name,
             "email": user.email,
             "role": user.role.value,
             "is_active": user.is_active,
@@ -367,17 +419,18 @@ async def update_user(
             or old_snapshot["role"] == UserRole.DRIVER.value
         )
         subject_label = "driver" if is_driver_event else "user"
+        subject_ref = _display_user_ref(user)
 
         if changed_keys == ["is_active"]:
             audit_action = "ACTIVATE" if user.is_active else "DEACTIVATE"
             audit_desc = (
-                f"Activated {subject_label} {user.email}."
+                f"Activated {subject_label} {subject_ref}."
                 if user.is_active
-                else f"Deactivated {subject_label} {user.email}."
+                else f"Deactivated {subject_label} {subject_ref}."
             )
         else:
             audit_action = "UPDATE"
-            audit_desc = f"Updated {subject_label} {user.email}."
+            audit_desc = f"Updated {subject_label} {subject_ref}."
 
         await record_audit_log(
             db,
@@ -398,7 +451,13 @@ async def update_user(
         )
 
         await db.commit()
-        await db.refresh(user)
+        refreshed = (
+            await db.execute(
+                select(User)
+                .options(selectinload(User.driver))
+                .where(User.id == user.id)
+            )
+        ).scalar_one()
 
     except IntegrityError:
         await db.rollback()
@@ -412,7 +471,7 @@ async def update_user(
         await db.rollback()
         raise
 
-    return user
+    return _serialize_user(refreshed)
 
 
 async def deactivate_user(
@@ -466,7 +525,7 @@ async def deactivate_user(
         action="DEACTIVATE",
         entity_type="driver" if is_driver else "user",
         entity_id=driver_id or user.id,
-        description=f"Deactivated {subject_label} {user.email}.",
+        description=f"Deactivated {subject_label} {_display_user_ref(user)}.",
         old_values={"is_active": True, "role": user.role.value},
         new_values={"is_active": False, "role": user.role.value},
         ip_address=ip_address,
@@ -516,6 +575,7 @@ async def delete_user(
     )
 
     deleted_snapshot = {
+        "full_name": user.full_name,
         "email": user.email,
         "role": user.role.value,
         "is_active": user.is_active,
@@ -526,6 +586,11 @@ async def delete_user(
     )
 
     subject_label = "driver" if is_driver else "user"
+    deleted_ref = (
+        f"{deleted_snapshot['full_name']} ({deleted_snapshot['email']})"
+        if deleted_snapshot["full_name"]
+        else deleted_snapshot["email"]
+    )
     await record_audit_log(
         db,
         actor=actor,
@@ -533,7 +598,7 @@ async def delete_user(
         action="DELETE",
         entity_type="driver" if is_driver else "user",
         entity_id=driver_id or user.id,
-        description=f"Deleted {subject_label} {deleted_snapshot['email']}.",
+        description=f"Deleted {subject_label} {deleted_ref}.",
         old_values=deleted_snapshot,
         new_values={"deleted": True},
         ip_address=ip_address,

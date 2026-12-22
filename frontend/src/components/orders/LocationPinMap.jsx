@@ -137,6 +137,7 @@ function LocationPinMap({
   onSelectPin,
   onRequestCurrentLocation,
   locatingCurrent = false,
+  locatingLabel = "Locating...",
   countryCode = "+91",
   reverseGeocodingTarget = null,
 }) {
@@ -239,7 +240,7 @@ function LocationPinMap({
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#111A33] transition hover:border-[#3144D3] hover:text-[#3144D3] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
             >
               <LocateFixed size={14} aria-hidden="true" />
-              <span>{locatingCurrent ? "Locating..." : "Locate Me"}</span>
+              <span>{locatingCurrent ? locatingLabel : "Locate Me"}</span>
             </button>
           )}
 

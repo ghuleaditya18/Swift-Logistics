@@ -77,6 +77,13 @@ const isAuthEndpoint = (url = "", paths = PUBLIC_AUTH_PATHS) =>
 // Attach Bearer access token automatically to protected API requests.
 api.interceptors.request.use(
   (config) => {
+    if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+      if (typeof config.headers?.delete === "function") {
+        config.headers.delete("Content-Type");
+      } else if (config.headers) {
+        delete config.headers["Content-Type"];
+      }
+    }
     if (!isAuthEndpoint(config.url)) {
       const token = getAccessToken();
       if (token) {

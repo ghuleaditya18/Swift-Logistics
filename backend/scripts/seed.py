@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from secrets import token_urlsafe
+import sys
 
 import bcrypt
 
@@ -27,6 +28,12 @@ from app.models.enums import (
     UserRole,
     VehicleType,
 )
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from scripts.demo_names import pick_demo_full_name  # noqa: E402
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -131,8 +138,15 @@ async def seed_database():
                     "Reset the development database before reseeding."
                 )
 
+            used_names: set[str] = set()
+
             # Admin
             admin = User(
+                full_name=pick_demo_full_name(
+                    email="admin@swiftlogistics.com",
+                    role=UserRole.ADMIN.value,
+                    used_names=used_names,
+                ),
                 email="admin@swiftlogistics.com",
                 password_hash=hash_password(admin_password),
                 role=UserRole.ADMIN,
@@ -141,6 +155,11 @@ async def seed_database():
 
             # Dispatcher
             dispatcher = User(
+                full_name=pick_demo_full_name(
+                    email="dispatcher@swiftlogistics.com",
+                    role=UserRole.DISPATCHER.value,
+                    used_names=used_names,
+                ),
                 email="dispatcher@swiftlogistics.com",
                 password_hash=hash_password(dispatcher_password),
                 role=UserRole.DISPATCHER,
@@ -155,9 +174,14 @@ async def seed_database():
             vehicle_types = list(VehicleType)
 
             for index in range(1, 51):
-
+                drv_email = f"driver{index:03d}@swiftlogistics.com"
                 driver_user = User(
-                    email=f"driver{index:03d}@swiftlogistics.com",
+                    full_name=pick_demo_full_name(
+                        email=drv_email,
+                        role=UserRole.DRIVER.value,
+                        used_names=used_names,
+                    ),
+                    email=drv_email,
                     password_hash=hash_password(driver_password),
                     role=UserRole.DRIVER,
                     is_active=True,

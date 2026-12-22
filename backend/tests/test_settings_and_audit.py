@@ -562,6 +562,7 @@ async def test_user_management_operations_are_audited(settings_test_env):
         "/api/v1/users",
         headers=_auth_header(tokens["admin"]),
         json={
+            "full_name": "Test Dispatcher",
             "email": disp_email,
             "password": "DispatcherPass123!",
             "role": "dispatcher",
@@ -577,6 +578,7 @@ async def test_user_management_operations_are_audited(settings_test_env):
         "/api/v1/users",
         headers=_auth_header(tokens["admin"]),
         json={
+            "full_name": "Test Driver",
             "email": driver_email,
             "password": "DriverPass123!",
             "role": "driver",
@@ -628,6 +630,7 @@ async def test_user_management_operations_are_audited(settings_test_env):
         "/api/v1/users",
         headers=_auth_header(tokens["admin"]),
         json={
+            "full_name": "Duplicate Dispatcher",
             "email": disp_email,
             "password": "DispatcherPass123!",
             "role": "dispatcher",
@@ -706,6 +709,7 @@ async def test_security_events_audit_filters_and_immutability(
         "/api/v1/users",
         headers=_auth_header(tokens["admin"]),
         json={
+            "full_name": "Security User",
             "email": sec_email,
             "password": "InitialPassword123!",
             "role": "dispatcher",

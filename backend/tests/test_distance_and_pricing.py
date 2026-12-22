@@ -11,7 +11,8 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import settings as app_config
 from app.models import Order, Settings
-from app.models.enums import OrderCategory, OrderStatus
+from app.models.driver import Driver
+from app.models.enums import DriverStatus, OrderCategory, OrderStatus, VehicleType
 from app.providers import (
     DistanceProviderError,
     DistanceService,
@@ -21,9 +22,12 @@ from app.providers import (
     GeocodingProviderError,
     GeocodingService,
     HttpMapsDistanceProvider,
+    VehicleSpecs,
     calculate_haversine_distance_km,
+    select_routing_profile,
     validate_coordinates,
 )
+from app.services.orders_service import estimate_order_travel_eta
 from app.services.pricing_service import (
     calculate_order_pricing,
     quote_order_pricing,
@@ -435,9 +439,12 @@ async def test_geoapify_distance_provider_routing_fallback_and_secret_safety(
     assert req_url.endswith("/v1/routing")
     assert req_params["waypoints"] == "18.5204,73.8567|18.5913,73.7389"
     assert req_params["mode"] == "drive"
+    assert req_params["traffic"] == "approximated"
     assert req_params["format"] == "json"
     assert res.distance_km == Decimal("14.25")
     assert res.duration_seconds == 1320
+    assert res.routing_mode == "drive"
+    assert res.traffic_model == "approximated"
     assert res.source == "geoapify_routing"
     assert res.provider_name == "geoapify"
     assert res.fallback_used is False
@@ -585,3 +592,131 @@ async def test_geoapify_geocoding_autocomplete_reverse_and_cache(monkeypatch):
     assert failed_rev.found is False
     assert failed_rev.address is None
     assert "manually" in (failed_rev.message or "").lower()
+
+
+@pytest.mark.asyncio
+async def test_vehicle_routing_profile_traffic_model_and_frozen_pricing(monkeypatch):
+    # Pre-assignment defaults to drive + approximated traffic
+    unassigned_profile = select_routing_profile(None)
+    assert unassigned_profile.mode == "drive"
+    assert unassigned_profile.label == "Estimated car travel time"
+    assert unassigned_profile.traffic_supported is True
+
+    # Motorcycle, Car, Bicycle mappings
+    assert select_routing_profile(VehicleType.MOTORCYCLE).mode == "motorcycle"
+    assert select_routing_profile(VehicleType.CAR).mode == "drive"
+    bike_profile = select_routing_profile(VehicleType.BICYCLE)
+    assert bike_profile.mode == "bicycle"
+    assert bike_profile.traffic_supported is False
+
+    # Van/Truck do not invent dimensions when specs are unknown
+    van_no_specs = select_routing_profile(VehicleType.VAN)
+    assert van_no_specs.mode == "drive"
+    assert van_no_specs.specs_verified is False
+
+    van_with_specs = select_routing_profile(
+        VehicleType.VAN,
+        vehicle_specs=VehicleSpecs(weight_kg=Decimal("2800"), height_m=Decimal("2.4")),
+    )
+    assert van_with_specs.mode == "light_truck"
+    assert van_with_specs.specs_verified is True
+
+    truck_no_specs = select_routing_profile(VehicleType.TRUCK)
+    assert truck_no_specs.mode == "drive"
+    assert truck_no_specs.specs_verified is False
+
+    truck_heavy = select_routing_profile(
+        VehicleType.TRUCK,
+        vehicle_specs=VehicleSpecs(weight_kg=Decimal("12000"), height_m=Decimal("3.8")),
+    )
+    assert truck_heavy.mode == "heavy_truck"
+    assert truck_heavy.specs_verified is True
+
+    # Non-motorized mode omits traffic param;
+    # free_flow is passed for motorized when configured
+    captured = []
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"results": [{"distance": 8500, "time": 900}]}
+
+    async def fake_get(self, url, **kwargs):
+        captured.append(kwargs.get("params"))
+        return FakeResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    provider = GeoapifyDistanceProvider(
+        api_key="test-key",
+        routing_mode="drive",
+        traffic_model="free_flow",
+    )
+    res_moto = await provider.get_distance_km(
+        Decimal("18.5204"),
+        Decimal("73.8567"),
+        Decimal("18.5913"),
+        Decimal("73.7389"),
+        routing_mode="motorcycle",
+    )
+    assert captured[-1]["mode"] == "motorcycle"
+    assert captured[-1]["traffic"] == "free_flow"
+    assert res_moto.traffic_model == "free_flow"
+
+    res_bike = await provider.get_distance_km(
+        Decimal("18.5204"),
+        Decimal("73.8567"),
+        Decimal("18.5913"),
+        Decimal("73.7389"),
+        routing_mode="bicycle",
+    )
+    assert captured[-1]["mode"] == "bicycle"
+    assert "traffic" not in captured[-1]
+    assert res_bike.traffic_model is None
+
+    # ETA refresh never alters frozen pricing fields on an Order
+    frozen_order = Order(
+        number="ORD-ETA-001",
+        tracking_code="trk-eta-001",
+        customer_name="ETA Test",
+        customer_phone="+919876500002",
+        pickup_address="Pickup",
+        pickup_lat=Decimal("18.5204"),
+        pickup_lng=Decimal("73.8567"),
+        drop_address="Drop",
+        drop_lat=Decimal("18.5913"),
+        drop_lng=Decimal("73.7389"),
+        category=OrderCategory.PARCEL,
+        description="Box",
+        weight_kg=Decimal("4.00"),
+        distance_km=Decimal("10.00"),
+        base_amount=Decimal("5.00"),
+        distance_amount=Decimal("15.00"),
+        weight_amount=Decimal("0.00"),
+        total=Decimal("20.00"),
+        status=OrderStatus.ASSIGNED,
+    )
+    driver = Driver(
+        user_id=uuid.uuid4(),
+        licence_no="LIC-ETA-1",
+        vehicle_type=VehicleType.MOTORCYCLE,
+        vehicle_no="MH20ET0001",
+        status=DriverStatus.BUSY,
+        is_verified=True,
+    )
+    eta = await estimate_order_travel_eta(
+        frozen_order,
+        driver=driver,
+        distance_service=DistanceService(
+            primary_provider=FakeDistanceProvider(
+                distance_km=Decimal("18.00"),
+                duration_seconds=1500,
+                provider_name="geoapify",
+            )
+        ),
+    )
+    assert eta["routing_mode"] == "motorcycle"
+    assert eta["duration_seconds"] == 1500
+    assert frozen_order.distance_km == Decimal("10.00")
+    assert frozen_order.total == Decimal("20.00")

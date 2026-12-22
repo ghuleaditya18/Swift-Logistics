@@ -15,6 +15,7 @@ import Button from "./components/common/Button";
 import Login from "./pages/auth/Login";
 import Dashboard from "./pages/dashboard/Dashboard";
 import Users from "./pages/users/Users";
+import Drivers from "./pages/drivers/Drivers";
 import Orders from "./pages/orders/Orders";
 import NewOrder from "./pages/orders/NewOrder";
 import Settings from "./pages/settings/Settings";
@@ -206,7 +207,7 @@ function App() {
               path="/drivers"
               element={
                 <ProtectedRoute allowedRoles={["admin"]}>
-                  <ModulePlaceholder />
+                  <Drivers />
                 </ProtectedRoute>
               }
             />
@@ -256,7 +257,7 @@ function App() {
               path="/jobs"
               element={
                 <ProtectedRoute allowedRoles={["driver"]}>
-                  <ModulePlaceholder />
+                  <Orders />
                 </ProtectedRoute>
               }
             />

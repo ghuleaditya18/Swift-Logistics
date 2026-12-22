@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -54,6 +54,18 @@ class Settings(BaseSettings):
 
     GEOAPIFY_API_KEY: str | None = None
     GEOAPIFY_ROUTING_MODE: str = "drive"
+    GEOAPIFY_TRAFFIC_MODEL: Literal["free_flow", "approximated"] = "approximated"
+    PROOF_UPLOAD_DIR: str = "uploads/proofs"
+
+    @field_validator("GEOAPIFY_TRAFFIC_MODEL", mode="before")
+    @classmethod
+    def normalize_traffic_model(cls, value):
+        if value is None:
+            return "approximated"
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or "approximated"
+        return value
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

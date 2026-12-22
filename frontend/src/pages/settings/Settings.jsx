@@ -11,13 +11,14 @@ import {
   RotateCcw,
   RefreshCw,
   Info,
-  Mail,
-  Lock,
+  Pencil,
+  KeyRound,
   Eye,
   EyeOff,
 } from "lucide-react";
 
 import Button from "../../components/common/Button";
+import Dialog from "../../components/common/Dialog";
 import {
   TextInput,
   SelectInput,
@@ -29,7 +30,8 @@ import {
   updateEmailRequest,
 } from "../../api/auth";
 import { getSettings, updateSettings } from "../../api/settings";
-import { extractApiErrors } from "../../utils/formatters";
+import { extractApiErrors, formatCurrency } from "../../utils/formatters";
+import "./Settings.css";
 
 // --------------------------------------------------
 // CONSTANTS
@@ -177,20 +179,15 @@ function validateForm(form) {
 
 function SectionCard({ icon: Icon, title, description, children }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
-      <div className="mb-4 flex items-start gap-3 border-b border-slate-100 pb-3.5">
-        <div
-          aria-hidden="true"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EEF1FF] text-[#3144D3]"
-        >
-          <Icon size={18} />
+    <section className="settings-card">
+      <div className="settings-card__head">
+        <div aria-hidden="true" className="settings-card__icon">
+          <Icon size={17} />
         </div>
 
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-[#111A33] sm:text-base">
-            {title}
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500">{description}</p>
+          <h2 className="settings-card__title">{title}</h2>
+          <p className="settings-card__desc">{description}</p>
         </div>
       </div>
 
@@ -199,63 +196,88 @@ function SectionCard({ icon: Icon, title, description, children }) {
   );
 }
 
-function PreferenceToggle({
+function ReadOnlyField({ label, value, hint, emptyText = "Not configured" }) {
+  const hasValue = value !== null && value !== undefined && String(value).trim() !== "";
+  return (
+    <div className="settings-ro-item">
+      <dt className="settings-ro-item__label">{label}</dt>
+      <dd
+        className={`settings-ro-item__value ${
+          !hasValue ? "settings-ro-item__value--muted" : ""
+        }`}
+      >
+        {hasValue ? value : emptyText}
+      </dd>
+      {hint && <p className="settings-ro-item__hint">{hint}</p>}
+    </div>
+  );
+}
+
+function PreferenceItem({
   id,
   name,
   label,
   description,
   checked,
   onChange,
+  isEditing,
   disabled,
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200/80 bg-slate-50/50 p-3.5 sm:flex-nowrap sm:gap-4">
-      <div className="min-w-0">
-        <label
-          htmlFor={id}
-          className="block cursor-pointer text-sm font-semibold text-[#111A33]"
-        >
-          {label}
-        </label>
-        <p className="mt-0.5 text-xs leading-5 text-slate-500">{description}</p>
+    <div className="settings-pref-row">
+      <div className="settings-pref-row__copy">
+        {isEditing ? (
+          <label
+            htmlFor={id}
+            className="settings-pref-row__title cursor-pointer"
+          >
+            {label}
+          </label>
+        ) : (
+          <span className="settings-pref-row__title">{label}</span>
+        )}
+        <p className="settings-pref-row__desc">{description}</p>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2.5">
+      <div className="settings-pref-row__control">
         <span
           className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
             checked
               ? "bg-emerald-50 text-emerald-700"
-              : "bg-slate-100 text-slate-600"
+              : "bg-slate-200/70 text-slate-600"
           }`}
         >
           {checked ? "Enabled" : "Disabled"}
         </span>
 
-        <button
-          id={id}
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          disabled={disabled}
-          onClick={() =>
-            onChange({
-              target: {
-                name,
-                type: "checkbox",
-                checked: !checked,
-              },
-            })
-          }
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-50 ${
-            checked ? "bg-[#3144D3]" : "bg-slate-300"
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-              checked ? "translate-x-5" : "translate-x-0.5"
+        {isEditing && (
+          <button
+            id={id}
+            type="button"
+            role="switch"
+            aria-label={label}
+            aria-checked={checked}
+            disabled={disabled}
+            onClick={() =>
+              onChange({
+                target: {
+                  name,
+                  type: "checkbox",
+                  checked: !checked,
+                },
+              })
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-50 ${
+              checked ? "bg-[#3144D3]" : "bg-slate-300"
             }`}
-          />
-        </button>
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                checked ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -267,10 +289,14 @@ function PreferenceToggle({
 
 function Settings() {
   const navigate = useNavigate();
-  const { user, setUser, logout } = useAuth();
+  const { user, role, setUser, logout } = useAuth();
+  const isAdmin = role === "admin";
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [savedForm, setSavedForm] = useState(EMPTY_FORM);
+  const [isEditing, setIsEditing] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -279,7 +305,8 @@ function Settings() {
   const [fieldErrors, setFieldErrors] = useState({});
   const [reloadKey, setReloadKey] = useState(0);
 
-  // Admin Account Email Update State
+  // Account Credentials Dialog (kept separate from the 6 System Settings sections)
+  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [emailForm, setEmailForm] = useState({
     new_email: "",
     current_password: "",
@@ -289,7 +316,6 @@ function Settings() {
   const [emailError, setEmailError] = useState("");
   const [emailSuccess, setEmailSuccess] = useState("");
 
-  // Admin Account Password Update State
   const [passwordForm, setPasswordForm] = useState({
     current_password: "",
     new_password: "",
@@ -394,15 +420,37 @@ function Settings() {
     });
   };
 
-  const handleCancel = () => {
+  const handleEnterEditMode = () => {
+    if (!isAdmin) return;
     setForm(savedForm);
     setFieldErrors({});
     setError("");
     setSuccess("");
+    setIsEditing(true);
+  };
+
+  const finalizeDiscard = () => {
+    setForm(savedForm);
+    setFieldErrors({});
+    setError("");
+    setSuccess("");
+    setDiscardConfirmOpen(false);
+    setIsEditing(false);
+  };
+
+  const handleCancelEdit = () => {
+    if (saving) return;
+    if (isDirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    finalizeDiscard();
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (!isAdmin || !isEditing || saving) return;
+
     setError("");
     setSuccess("");
 
@@ -439,6 +487,7 @@ function Settings() {
       const mapped = mapApiToForm(updated);
       setForm(mapped);
       setSavedForm(mapped);
+      setIsEditing(false);
       setSuccess(
         "Settings saved successfully. Changes apply to future orders and have been recorded in the Audit Log.",
       );
@@ -534,7 +583,7 @@ function Settings() {
 
   if (loading) {
     return (
-      <div className="w-full space-y-4 px-4 py-4 lg:px-7">
+      <div className="settings-page">
         <div
           role="status"
           className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-2xs"
@@ -548,7 +597,7 @@ function Settings() {
 
   if (loadError) {
     return (
-      <div className="w-full space-y-4 px-4 py-4 lg:px-7">
+      <div className="settings-page">
         <div
           role="alert"
           className="flex flex-col justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 sm:flex-row sm:items-center"
@@ -568,20 +617,100 @@ function Settings() {
     );
   }
 
-  return (
-    <div className="w-full space-y-4 px-4 py-3.5 lg:px-7 lg:py-4">
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {/* PAGE DESCRIPTION */}
+  const savedCurrencyLabel =
+    currencyOptions.find((opt) => opt.value === savedForm.currency_code)
+      ?.label || savedForm.currency_code;
+  const savedTimezoneLabel =
+    timezoneOptions.find((opt) => opt.value === savedForm.time_zone)?.label ||
+    savedForm.time_zone;
 
-        <p className="text-[13px] text-slate-500 sm:text-sm">
-          Configure company details, regional defaults, pricing rules, and
-          operational switches.
-        </p>
+  return (
+    <div className="settings-page">
+      {/* TOP PAGE HEADER WITH SINGLE GLOBAL EDIT / SAVE+CANCEL */}
+      <header className="settings-header">
+        <div className="settings-header__copy">
+          <div className="settings-header__title-row">
+            <h1 className="settings-header__title">System Settings</h1>
+            <span
+              className={`settings-mode-pill ${
+                isEditing
+                  ? "settings-mode-pill--editing"
+                  : "settings-mode-pill--readonly"
+              }`}
+            >
+              {isEditing ? "Edit Mode" : "Read-Only"}
+            </span>
+          </div>
+          <p className="settings-header__subtitle">
+            Configure company details, regional defaults, pricing rules, and
+            operational preferences.
+          </p>
+        </div>
+
+        {isAdmin && (
+          <div className="settings-header__actions">
+            {!isEditing ? (
+              <>
+                <Button
+                  key="account-credentials-btn"
+                  type="button"
+                  size="small"
+                  variant="secondary"
+                  onClick={() => setAccountDialogOpen(true)}
+                >
+                  <KeyRound size={14} aria-hidden="true" />
+                  <span>Account Credentials</span>
+                </Button>
+                <Button
+                  key="edit-settings-btn"
+                  type="button"
+                  size="small"
+                  onClick={handleEnterEditMode}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  <span>Edit Settings</span>
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  key="cancel-settings-btn"
+                  type="button"
+                  size="small"
+                  variant="secondary"
+                  disabled={saving}
+                  onClick={handleCancelEdit}
+                >
+                  <RotateCcw size={14} aria-hidden="true" />
+                  <span>Cancel</span>
+                </Button>
+                <Button
+                  key="save-settings-btn"
+                  type="submit"
+                  form="global-settings-form"
+                  size="small"
+                  loading={saving}
+                  disabled={saving}
+                >
+                  <Save size={14} aria-hidden="true" />
+                  <span>Save Changes</span>
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </header>
+
+      <form
+        id="global-settings-form"
+        onSubmit={handleSubmit}
+        noValidate
+        className="settings-sections"
+      >
 
         {/* INFO NOTICE */}
-
-        <div className="flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3.5 py-2.5 text-xs font-medium text-[#3144D3]">
-          <Info size={15} className="shrink-0" />
+        <div className="flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3.5 py-2 text-xs font-medium text-[#3144D3]">
+          <Info size={15} className="shrink-0" aria-hidden="true" />
           <span>
             Settings changes apply only to future orders. Existing order totals
             remain unchanged.
@@ -589,14 +718,12 @@ function Settings() {
         </div>
 
         {/* SUCCESS / ERROR ALERTS */}
-
         {success && (
           <div
             role="status"
-            className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3.5 py-2.5 text-xs font-medium text-green-700"
+            className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
           >
             <span>{success}</span>
-
             <button
               type="button"
               onClick={() => setSuccess("")}
@@ -618,144 +745,195 @@ function Settings() {
         )}
 
         {/* SECTION 1: COMPANY DETAILS */}
-
         <SectionCard
           icon={Building2}
           title="Company Details"
           description="Business identity and contact information printed on invoices and customer notifications."
         >
-          <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
-            <TextInput
-              name="company_name"
-              label="Company Name"
-              value={form.company_name}
-              onChange={handleChange}
-              placeholder="Swift Logistics"
-              required
-              error={fieldErrors.company_name}
-              maxLength={150}
-              disabled={saving}
-            />
+          {isEditing ? (
+            <div className="settings-grid-2">
+              <TextInput
+                name="company_name"
+                label="Company Name"
+                value={form.company_name}
+                onChange={handleChange}
+                placeholder="Swift Logistics"
+                required
+                error={fieldErrors.company_name}
+                maxLength={150}
+                disabled={saving}
+              />
 
-            <TextInput
-              name="company_email"
-              label="Company Email"
-              type="email"
-              value={form.company_email}
-              onChange={handleChange}
-              placeholder="support@swiftlogistics.com"
-              error={fieldErrors.company_email}
-              maxLength={255}
-              disabled={saving}
-            />
+              <TextInput
+                name="company_email"
+                label="Company Email"
+                type="email"
+                value={form.company_email}
+                onChange={handleChange}
+                placeholder="support@swiftlogistics.com"
+                error={fieldErrors.company_email}
+                maxLength={255}
+                disabled={saving}
+              />
 
-            <TextInput
-              name="company_phone"
-              label="Company Phone"
-              type="tel"
-              value={form.company_phone}
-              onChange={handleChange}
-              placeholder="+919876543210"
-              hint="Stored in E.164 format; local numbers use the default country code."
-              error={fieldErrors.company_phone}
-              maxLength={20}
-              disabled={saving}
-            />
+              <TextInput
+                name="company_phone"
+                label="Company Phone"
+                type="tel"
+                value={form.company_phone}
+                onChange={handleChange}
+                placeholder="+919876543210"
+                hint="Stored in E.164 format; local numbers use the default country code."
+                error={fieldErrors.company_phone}
+                maxLength={20}
+                disabled={saving}
+              />
 
-            <div className="md:col-span-2">
               <TextArea
                 name="company_address"
                 label="Company Address"
                 value={form.company_address}
                 onChange={handleChange}
                 placeholder="Enter registered office or dispatch hub address"
-                rows={3}
+                rows={2}
                 error={fieldErrors.company_address}
                 maxLength={1000}
                 disabled={saving}
               />
             </div>
-          </div>
+          ) : (
+            <dl className="settings-grid-2">
+              <ReadOnlyField
+                label="Company Name"
+                value={savedForm.company_name}
+              />
+              <ReadOnlyField
+                label="Company Email"
+                value={savedForm.company_email}
+              />
+              <ReadOnlyField
+                label="Company Phone"
+                value={savedForm.company_phone}
+              />
+              <ReadOnlyField
+                label="Company Address"
+                value={savedForm.company_address}
+              />
+            </dl>
+          )}
         </SectionCard>
 
         {/* SECTION 2: REGIONAL SETTINGS */}
-
         <SectionCard
           icon={Globe}
           title="Regional Settings"
           description="Currency formatting, operational time zone, and default E.164 phone country code."
         >
-          <div className="grid grid-cols-1 gap-x-4 md:grid-cols-3">
-            <SelectInput
-              name="currency_code"
-              label="Currency Code"
-              value={form.currency_code}
-              onChange={handleChange}
-              options={currencyOptions}
-              required
-              error={fieldErrors.currency_code}
-              disabled={saving}
-            />
+          {isEditing ? (
+            <div className="settings-grid-3">
+              <SelectInput
+                name="currency_code"
+                label="Currency Code"
+                value={form.currency_code}
+                onChange={handleChange}
+                options={currencyOptions}
+                required
+                error={fieldErrors.currency_code}
+                disabled={saving}
+              />
 
-            <SelectInput
-              name="time_zone"
-              label="Time Zone"
-              value={form.time_zone}
-              onChange={handleChange}
-              options={timezoneOptions}
-              required
-              error={fieldErrors.time_zone}
-              disabled={saving}
-            />
+              <SelectInput
+                name="time_zone"
+                label="Time Zone"
+                value={form.time_zone}
+                onChange={handleChange}
+                options={timezoneOptions}
+                required
+                error={fieldErrors.time_zone}
+                disabled={saving}
+              />
 
-            <TextInput
-              name="country_code"
-              label="Country Code"
-              value={form.country_code}
-              onChange={handleChange}
-              placeholder="+91"
-              hint="Prefix for local phone numbers (for example +91)."
-              required
-              error={fieldErrors.country_code}
-              maxLength={5}
-              disabled={saving}
-            />
-          </div>
+              <TextInput
+                name="country_code"
+                label="Country Code"
+                value={form.country_code}
+                onChange={handleChange}
+                placeholder="+91"
+                hint="Prefix for local phone numbers (e.g. +91)."
+                required
+                error={fieldErrors.country_code}
+                maxLength={5}
+                disabled={saving}
+              />
+            </div>
+          ) : (
+            <dl className="settings-grid-3">
+              <ReadOnlyField
+                label="Currency Code"
+                value={savedCurrencyLabel}
+              />
+              <ReadOnlyField
+                label="Time Zone"
+                value={savedTimezoneLabel}
+              />
+              <ReadOnlyField
+                label="Country Code"
+                value={savedForm.country_code}
+              />
+            </dl>
+          )}
         </SectionCard>
 
-        {/* SECTIONS 3, 4 & 5: PRICING & TAX */}
-
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        {/* SECTIONS 3, 4 & 5: BASE PRICING, WEIGHT PRICING & TAX */}
+        <div className="settings-pricing-grid">
           <SectionCard
             icon={Coins}
             title="Base Pricing"
             description="Fixed order fee and per-kilometre distance charge."
           >
-            <TextInput
-              name="base_amount"
-              label={`Base Amount (${form.currency_code || "INR"})`}
-              type="number"
-              step="0.01"
-              min="0"
-              value={form.base_amount}
-              onChange={handleChange}
-              required
-              error={fieldErrors.base_amount}
-              disabled={saving}
-            />
+            {isEditing ? (
+              <div className="settings-stack">
+                <TextInput
+                  name="base_amount"
+                  label={`Base Amount (${form.currency_code || "INR"})`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.base_amount}
+                  onChange={handleChange}
+                  required
+                  error={fieldErrors.base_amount}
+                  disabled={saving}
+                />
 
-            <TextInput
-              name="rate_per_km"
-              label={`Rate Per Kilometre (${form.currency_code || "INR"})`}
-              type="number"
-              step="0.01"
-              min="0"
-              value={form.rate_per_km}
-              onChange={handleChange}
-              required
-              error={fieldErrors.rate_per_km}
-              disabled={saving}
-            />
+                <TextInput
+                  name="rate_per_km"
+                  label={`Rate Per Kilometre (${form.currency_code || "INR"})`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.rate_per_km}
+                  onChange={handleChange}
+                  required
+                  error={fieldErrors.rate_per_km}
+                  disabled={saving}
+                />
+              </div>
+            ) : (
+              <dl className="settings-stack">
+                <ReadOnlyField
+                  label="Base Amount"
+                  value={formatCurrency(
+                    savedForm.base_amount,
+                    savedForm.currency_code,
+                  )}
+                />
+                <ReadOnlyField
+                  label="Rate Per Kilometre"
+                  value={`${formatCurrency(savedForm.rate_per_km, savedForm.currency_code)} / km`}
+                />
+              </dl>
+            )}
           </SectionCard>
 
           <SectionCard
@@ -763,277 +941,343 @@ function Settings() {
             title="Weight Pricing"
             description="Included parcel weight allowance and extra-kilogram charge."
           >
-            <TextInput
-              name="free_weight_kg"
-              label="Free Weight (kg)"
-              type="number"
-              step="0.01"
-              min="0"
-              value={form.free_weight_kg}
-              onChange={handleChange}
-              required
-              error={fieldErrors.free_weight_kg}
-              disabled={saving}
-            />
+            {isEditing ? (
+              <div className="settings-stack">
+                <TextInput
+                  name="free_weight_kg"
+                  label="Free Weight Allowance (kg)"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.free_weight_kg}
+                  onChange={handleChange}
+                  required
+                  error={fieldErrors.free_weight_kg}
+                  disabled={saving}
+                />
 
-            <TextInput
-              name="rate_per_kg"
-              label={`Rate Per Additional Kilogram (${form.currency_code || "INR"})`}
-              type="number"
-              step="0.01"
-              min="0"
-              value={form.rate_per_kg}
-              onChange={handleChange}
-              required
-              error={fieldErrors.rate_per_kg}
-              disabled={saving}
-            />
+                <TextInput
+                  name="rate_per_kg"
+                  label={`Additional Weight Rate (${form.currency_code || "INR"})`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.rate_per_kg}
+                  onChange={handleChange}
+                  required
+                  error={fieldErrors.rate_per_kg}
+                  disabled={saving}
+                />
+              </div>
+            ) : (
+              <dl className="settings-stack">
+                <ReadOnlyField
+                  label="Free Weight Allowance"
+                  value={`${Number(savedForm.free_weight_kg).toFixed(2)} kg`}
+                />
+                <ReadOnlyField
+                  label="Additional Weight Rate"
+                  value={`${formatCurrency(savedForm.rate_per_kg, savedForm.currency_code)} / kg`}
+                />
+              </dl>
+            )}
           </SectionCard>
 
           <SectionCard
             icon={Percent}
             title="Tax Configuration"
-            description="Decimal tax rate applied to calculated order subtotals."
+            description="Tax rate applied to calculated order subtotals."
           >
-            <TextInput
-              name="tax_rate"
-              label="Tax Rate (0 to 1)"
-              type="number"
-              step="0.0001"
-              min="0"
-              max="1"
-              value={form.tax_rate}
-              onChange={handleChange}
-              hint={taxPercentLabel}
-              required
-              error={fieldErrors.tax_rate}
-              disabled={saving}
-            />
+            {isEditing ? (
+              <div className="settings-stack">
+                <TextInput
+                  name="tax_rate"
+                  label="Tax Rate (0 to 1)"
+                  type="number"
+                  step="0.0001"
+                  min="0"
+                  max="1"
+                  value={form.tax_rate}
+                  onChange={handleChange}
+                  hint={taxPercentLabel}
+                  required
+                  error={fieldErrors.tax_rate}
+                  disabled={saving}
+                />
+              </div>
+            ) : (
+              <dl className="settings-stack">
+                <ReadOnlyField
+                  label="Tax Rate"
+                  value={`${(Number(savedForm.tax_rate) * 100).toFixed(2)}%`}
+                  hint={`Decimal factor: ${savedForm.tax_rate}`}
+                />
+              </dl>
+            )}
           </SectionCard>
         </div>
 
         {/* SECTION 6: OPERATIONAL PREFERENCES */}
-
         <SectionCard
           icon={SlidersHorizontal}
           title="Operational Preferences"
           description="System switches for automatic dispatch, customer notifications, and live tracking."
         >
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <PreferenceToggle
+          <div className="settings-grid-3">
+            <PreferenceItem
               id="pref-auto-dispatch"
               name="auto_dispatch_enabled"
               label="Automatic Dispatch"
               description="Assign pending orders automatically every 5 minutes to the nearest eligible driver."
               checked={form.auto_dispatch_enabled}
               onChange={handleChange}
+              isEditing={isEditing}
               disabled={saving}
             />
 
-            <PreferenceToggle
+            <PreferenceItem
               id="pref-notifications"
               name="notifications_enabled"
               label="Notifications"
               description="Queue email and SMS updates to the outbox on delivery milestones."
               checked={form.notifications_enabled}
               onChange={handleChange}
+              isEditing={isEditing}
               disabled={saving}
             />
 
-            <PreferenceToggle
+            <PreferenceItem
               id="pref-tracking"
               name="tracking_enabled"
               label="Live Tracking"
               description="Enable real-time driver location updates and customer tracking pages."
               checked={form.tracking_enabled}
               onChange={handleChange}
+              isEditing={isEditing}
               disabled={saving}
             />
           </div>
         </SectionCard>
+      </form>
 
-        {/* BOTTOM ACTION BAR */}
+      {/* DIRTY CANCEL CONFIRMATION DIALOG */}
+      <Dialog
+        open={discardConfirmOpen}
+        onClose={() => setDiscardConfirmOpen(false)}
+        title="Discard unsaved changes?"
+        description="You have unsaved changes across system settings. Leaving edit mode now will restore the previously saved values."
+        size="small"
+        footer={
+          <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setDiscardConfirmOpen(false)}
+            >
+              Keep Editing
+            </Button>
+            <Button type="button" variant="danger" onClick={finalizeDiscard}>
+              Discard Changes
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-600">
+          All edits made in Company Details, Regional Settings, Pricing, Tax,
+          and Operational Preferences will be reverted.
+        </p>
+      </Dialog>
 
-        <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+      {/* ACCOUNT CREDENTIALS DIALOG (SEPARATE FROM SYSTEM SETTINGS EDIT MODE) */}
+      <Dialog
+        open={accountDialogOpen}
+        onClose={() => setAccountDialogOpen(false)}
+        title="Account Credentials"
+        description={`Update sign-in email or password for ${user?.full_name || user?.email || "Admin"}.`}
+        size="large"
+        footer={
           <Button
             type="button"
             variant="secondary"
-            disabled={!isDirty || saving}
-            onClick={handleCancel}
+            onClick={() => setAccountDialogOpen(false)}
           >
-            <RotateCcw size={14} />
-            Cancel
+            Close
           </Button>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 p-4">
+            <h3 className="text-sm font-bold text-[#111A33]">
+              Update Account Email
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Currently signed in as {user?.email || "Admin"}.
+            </p>
 
-          <Button type="submit" loading={saving} disabled={!isDirty || saving}>
-            <Save size={14} />
-            Save Settings
-          </Button>
-        </div>
-      </form>
-
-      {/* SECTION 7: ADMIN ACCOUNT CREDENTIALS (EMAIL & PASSWORD) */}
-
-      <div className="grid grid-cols-1 gap-4 pt-2 lg:grid-cols-2">
-        {/* UPDATE ACCOUNT EMAIL */}
-        <SectionCard
-          icon={Mail}
-          title="Update Account Email"
-          description={`Currently signed in as ${user?.email || "Admin"}.`}
-        >
-          <form onSubmit={handleEmailSubmit} noValidate className="space-y-2">
-            {emailSuccess && (
-              <div
-                role="status"
-                className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs font-medium text-green-700"
-              >
-                {emailSuccess}
-              </div>
-            )}
-
-            {emailError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
-              >
-                {emailError}
-              </div>
-            )}
-
-            <TextInput
-              name="new_email"
-              label="New Email Address"
-              type="email"
-              value={emailForm.new_email}
-              onChange={(event) => {
-                setEmailForm((prev) => ({
-                  ...prev,
-                  new_email: event.target.value,
-                }));
-                setEmailError("");
-                setEmailSuccess("");
-              }}
-              placeholder="new-admin@swiftlogistics.com"
-              required
-              disabled={savingEmail}
-            />
-
-            <div className="form-field">
-              <label
-                className="form-field__label"
-                htmlFor="email-current-password"
-              >
-                Current Password <span className="form-field__required">*</span>
-              </label>
-
-              <div className="relative">
-                <input
-                  id="email-current-password"
-                  type={showEmailPassword ? "text" : "password"}
-                  value={emailForm.current_password}
-                  onChange={(event) => {
-                    setEmailForm((prev) => ({
-                      ...prev,
-                      current_password: event.target.value,
-                    }));
-                    setEmailError("");
-                  }}
-                  placeholder="Enter current password"
-                  required
-                  disabled={savingEmail}
-                  className="form-control pr-10"
-                />
-
-                <button
-                  type="button"
-                  onClick={() => setShowEmailPassword((prev) => !prev)}
-                  aria-label={
-                    showEmailPassword ? "Hide password" : "Show password"
-                  }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-600"
+            <form
+              onSubmit={handleEmailSubmit}
+              noValidate
+              className="mt-3 space-y-2.5"
+            >
+              {emailSuccess && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs font-medium text-green-700"
                 >
-                  {showEmailPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
+                  {emailSuccess}
+                </div>
+              )}
 
-            <div className="flex justify-end pt-1">
-              <Button type="submit" size="small" loading={savingEmail}>
-                Update Email
-              </Button>
-            </div>
-          </form>
-        </SectionCard>
-
-        {/* CHANGE PASSWORD */}
-        <SectionCard
-          icon={Lock}
-          title="Update Password"
-          description="Changing your password revokes existing sessions and requires signing in again."
-        >
-          <form
-            onSubmit={handlePasswordSubmit}
-            noValidate
-            className="space-y-2"
-          >
-            {passwordSuccess && (
-              <div
-                role="status"
-                className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs font-medium text-green-700"
-              >
-                {passwordSuccess}
-              </div>
-            )}
-
-            {passwordError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
-              >
-                {passwordError}
-              </div>
-            )}
-
-            <div className="form-field">
-              <label
-                className="form-field__label"
-                htmlFor="pwd-current-password"
-              >
-                Current Password <span className="form-field__required">*</span>
-              </label>
-
-              <div className="relative">
-                <input
-                  id="pwd-current-password"
-                  type={showCurrentPwd ? "text" : "password"}
-                  value={passwordForm.current_password}
-                  onChange={(event) => {
-                    setPasswordForm((prev) => ({
-                      ...prev,
-                      current_password: event.target.value,
-                    }));
-                    setPasswordError("");
-                  }}
-                  placeholder="Enter current password"
-                  required
-                  disabled={savingPassword}
-                  className="form-control pr-10"
-                />
-
-                <button
-                  type="button"
-                  onClick={() => setShowCurrentPwd((prev) => !prev)}
-                  aria-label={
-                    showCurrentPwd ? "Hide password" : "Show password"
-                  }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-600"
+              {emailError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
                 >
-                  {showCurrentPwd ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
+                  {emailError}
+                </div>
+              )}
 
-            <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+              <TextInput
+                name="new_email"
+                label="New Email Address"
+                type="email"
+                value={emailForm.new_email}
+                onChange={(event) => {
+                  setEmailForm((prev) => ({
+                    ...prev,
+                    new_email: event.target.value,
+                  }));
+                  setEmailError("");
+                  setEmailSuccess("");
+                }}
+                placeholder="new-admin@swiftlogistics.com"
+                required
+                disabled={savingEmail}
+              />
+
+              <div className="form-field">
+                <label
+                  className="form-field__label"
+                  htmlFor="email-current-password"
+                >
+                  Current Password{" "}
+                  <span className="form-field__required">*</span>
+                </label>
+
+                <div className="relative">
+                  <input
+                    id="email-current-password"
+                    type={showEmailPassword ? "text" : "password"}
+                    value={emailForm.current_password}
+                    onChange={(event) => {
+                      setEmailForm((prev) => ({
+                        ...prev,
+                        current_password: event.target.value,
+                      }));
+                      setEmailError("");
+                    }}
+                    placeholder="Enter current password"
+                    required
+                    disabled={savingEmail}
+                    className="form-control pr-10"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowEmailPassword((prev) => !prev)}
+                    aria-label={
+                      showEmailPassword ? "Hide password" : "Show password"
+                    }
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-600"
+                  >
+                    {showEmailPassword ? (
+                      <EyeOff size={16} />
+                    ) : (
+                      <Eye size={16} />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <Button type="submit" size="small" loading={savingEmail}>
+                  Update Email
+                </Button>
+              </div>
+            </form>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-4">
+            <h3 className="text-sm font-bold text-[#111A33]">
+              Update Password
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Changing your password revokes existing sessions.
+            </p>
+
+            <form
+              onSubmit={handlePasswordSubmit}
+              noValidate
+              className="mt-3 space-y-2.5"
+            >
+              {passwordSuccess && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs font-medium text-green-700"
+                >
+                  {passwordSuccess}
+                </div>
+              )}
+
+              {passwordError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+                >
+                  {passwordError}
+                </div>
+              )}
+
+              <div className="form-field">
+                <label
+                  className="form-field__label"
+                  htmlFor="pwd-current-password"
+                >
+                  Current Password{" "}
+                  <span className="form-field__required">*</span>
+                </label>
+
+                <div className="relative">
+                  <input
+                    id="pwd-current-password"
+                    type={showCurrentPwd ? "text" : "password"}
+                    value={passwordForm.current_password}
+                    onChange={(event) => {
+                      setPasswordForm((prev) => ({
+                        ...prev,
+                        current_password: event.target.value,
+                      }));
+                      setPasswordError("");
+                    }}
+                    placeholder="Enter current password"
+                    required
+                    disabled={savingPassword}
+                    className="form-control pr-10"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPwd((prev) => !prev)}
+                    aria-label={
+                      showCurrentPwd ? "Hide password" : "Show password"
+                    }
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-600"
+                  >
+                    {showCurrentPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
               <div className="form-field">
                 <label className="form-field__label" htmlFor="pwd-new-password">
                   New Password <span className="form-field__required">*</span>
@@ -1086,16 +1330,16 @@ function Settings() {
                 required
                 disabled={savingPassword}
               />
-            </div>
 
-            <div className="flex justify-end pt-1">
-              <Button type="submit" size="small" loading={savingPassword}>
-                Update Password
-              </Button>
-            </div>
-          </form>
-        </SectionCard>
-      </div>
+              <div className="flex justify-end pt-1">
+                <Button type="submit" size="small" loading={savingPassword}>
+                  Update Password
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

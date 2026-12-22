@@ -19,7 +19,9 @@ import DataTable from "../../components/common/DataTable";
 import Dialog from "../../components/common/Dialog";
 import Button from "../../components/common/Button";
 import { getAuditLogs } from "../../api/auditLog";
+import { getSettings } from "../../api/settings";
 import {
+  formatCurrency,
   formatDateTime,
   formatFieldLabel,
   getErrorMessage,
@@ -40,12 +42,15 @@ const MODULE_OPTIONS = [
 ];
 
 const ACTION_OPTIONS = [
-  { value: "CREATE", label: "Create" },
-  { value: "UPDATE", label: "Update" },
-  { value: "ACTIVATE", label: "Activate" },
-  { value: "DEACTIVATE", label: "Deactivate" },
-  { value: "DELETE", label: "Delete" },
-  { value: "PASSWORD_CHANGE", label: "Password Change" },
+  { value: "CREATE", label: "Created" },
+  { value: "UPDATE", label: "Updated" },
+  { value: "STATUS_CHANGE", label: "Status Updated" },
+  { value: "ARCHIVE", label: "Archived" },
+  { value: "RESTORE", label: "Restored" },
+  { value: "ACTIVATE", label: "Activated" },
+  { value: "DEACTIVATE", label: "Deactivated" },
+  { value: "DELETE", label: "Deleted" },
+  { value: "PASSWORD_CHANGE", label: "Password Changed" },
 ];
 
 const DATE_RANGE_OPTIONS = [
@@ -56,51 +61,265 @@ const DATE_RANGE_OPTIONS = [
   { value: "custom", label: "Custom Range" },
 ];
 
+const ACTION_LABELS = {
+  CREATE: "Created",
+  UPDATE: "Updated",
+  DELETE: "Deleted",
+  ARCHIVE: "Archived",
+  UNARCHIVE: "Restored",
+  RESTORE: "Restored",
+  ASSIGN: "Driver Assigned",
+  STATUS_CHANGE: "Status Updated",
+  ACTIVATE: "Activated",
+  DEACTIVATE: "Deactivated",
+  PASSWORD_CHANGE: "Password Changed",
+  LOGIN: "Signed In",
+  LOGIN_FAILED: "Failed Sign In",
+  LOGOUT: "Signed Out",
+  LOCKOUT: "Account Locked",
+  ACCESS_DENIED: "Access Denied",
+};
+
+const AUDIT_FIELD_LABELS = {
+  full_name: "Full Name",
+  email: "Email Address",
+  role: "Role",
+  is_active: "Account Status",
+  is_verified: "Verification Status",
+  licence_no: "Licence Number",
+  vehicle_type: "Vehicle Type",
+  vehicle_no: "Vehicle Registration",
+  status: "Status",
+  driver_id: "Assigned Driver",
+  customer_name: "Customer Name",
+  customer_phone: "Customer Phone",
+  customer_email: "Customer Email",
+  pickup_address: "Pickup Address",
+  drop_address: "Drop Address",
+  category: "Parcel Category",
+  description: "Description",
+  weight_kg: "Parcel Weight",
+  distance_km: "Route Distance",
+  instructions: "Special Instructions",
+  base_amount: "Base Amount",
+  distance_amount: "Distance Charge",
+  weight_amount: "Extra Weight Charge",
+  rate_per_km: "Rate Per Kilometre",
+  rate_per_kg: "Rate Per Additional kg",
+  free_weight_kg: "Free Weight Allowance",
+  subtotal: "Subtotal",
+  tax_rate: "Tax Rate",
+  tax: "Tax",
+  total: "Order Total",
+  final_total: "Final Total",
+  company_name: "Company Name",
+  company_email: "Company Email",
+  company_phone: "Company Phone",
+  company_address: "Company Address",
+  currency_code: "Currency",
+  time_zone: "Time Zone",
+  country_code: "Country Code",
+  auto_dispatch_enabled: "Automatic Dispatch",
+  notifications_enabled: "Notifications",
+  tracking_enabled: "Live Tracking",
+  archived_at: "Archived On",
+  archived_by_id: "Archived By",
+  archive_reason: "Archive Reason",
+  picked_up_at: "Picked Up At",
+  delivered_at: "Delivered At",
+  assigned_at: "Assigned At",
+  failure_reason: "Failure Reason",
+  retry_count: "Retry Count",
+  receiver_name: "Receiver Name",
+  proof_type: "Delivery Proof Type",
+};
+
+const MONEY_FIELDS = new Set([
+  "base_amount",
+  "distance_amount",
+  "weight_amount",
+  "rate_per_km",
+  "rate_per_kg",
+  "subtotal",
+  "tax",
+  "total",
+  "final_total",
+]);
+
+const DATE_FIELDS = new Set([
+  "archived_at",
+  "assigned_at",
+  "picked_up_at",
+  "delivered_at",
+  "created_at",
+  "updated_at",
+]);
+
+const WEIGHT_FIELDS = new Set(["weight_kg", "free_weight_kg"]);
+const REFERENCE_FIELDS = new Set(["driver_id", "archived_by_id", "user_id"]);
+const HIDDEN_COMPARISON_FIELDS = new Set([
+  "deleted",
+  "version",
+  "pickup_lat",
+  "pickup_lng",
+  "drop_lat",
+  "drop_lng",
+  "request_id",
+  "id",
+]);
+
+const NULL_LABELS = {
+  driver_id: "Unassigned",
+  archived_by_id: "Not archived",
+  archived_at: "Active record",
+  archive_reason: "No reason provided",
+  failure_reason: "None",
+  instructions: "None",
+};
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // --------------------------------------------------
 // HELPERS
 // --------------------------------------------------
 
-function formatValue(value) {
+function getUserInitials(fullName, email) {
+  const trimmedName = String(fullName || "").trim();
+  if (trimmedName) {
+    const parts = trimmedName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return trimmedName.slice(0, 2).toUpperCase();
+  }
+  if (email) return email.slice(0, 2).toUpperCase();
+  return "SY";
+}
+
+function getReadableFieldLabel(key) {
+  return AUDIT_FIELD_LABELS[key] || formatFieldLabel(key);
+}
+
+function getReadableActionLabel(log) {
+  if (log?.action_label) return log.action_label;
+  const normalized = (log?.action || "").toUpperCase();
+  return ACTION_LABELS[normalized] || formatFieldLabel(normalized.toLowerCase());
+}
+
+function formatComparisonValue(fieldKey, value, log, currencyCode = "INR") {
   if (value === null || value === undefined || value === "") {
-    return "—";
+    return NULL_LABELS[fieldKey] || "Not set";
+  }
+
+  if (REFERENCE_FIELDS.has(fieldKey)) {
+    const refLabel = log?.resolved_references?.[String(value)];
+    if (refLabel) return refLabel;
+    if (UUID_RE.test(String(value))) {
+      return fieldKey === "driver_id"
+        ? "Driver details unavailable"
+        : "User details unavailable";
+    }
   }
 
   if (typeof value === "boolean") {
+    if (fieldKey === "is_active") return value ? "Active" : "Inactive";
+    if (fieldKey === "is_verified") return value ? "Verified" : "Unverified";
     return value ? "Enabled" : "Disabled";
   }
 
+  if (DATE_FIELDS.has(fieldKey)) {
+    return formatDateTime(value, { includeSeconds: true });
+  }
+
+  if (MONEY_FIELDS.has(fieldKey)) {
+    const effectiveCurrency =
+      log?.new_values?.currency_code ||
+      log?.old_values?.currency_code ||
+      currencyCode;
+    return formatCurrency(value, effectiveCurrency);
+  }
+
+  if (fieldKey === "tax_rate") {
+    const numeric = Number(value);
+    if (!Number.isNaN(numeric)) {
+      return `${(numeric * 100).toFixed(2)}%`;
+    }
+  }
+
+  if (WEIGHT_FIELDS.has(fieldKey)) {
+    const numeric = Number(value);
+    if (!Number.isNaN(numeric)) {
+      return `${numeric.toFixed(2)} kg`;
+    }
+  }
+
+  if (fieldKey === "distance_km") {
+    const numeric = Number(value);
+    if (!Number.isNaN(numeric)) {
+      return `${numeric.toFixed(2)} km`;
+    }
+  }
+
+  if (
+    ["status", "role", "vehicle_type", "category", "proof_type"].includes(
+      fieldKey,
+    )
+  ) {
+    return formatFieldLabel(String(value));
+  }
+
   if (typeof value === "object") {
-    return JSON.stringify(value);
+    return Array.isArray(value) ? `${value.length} item(s)` : "Updated details";
+  }
+
+  if (UUID_RE.test(String(value))) {
+    return "Reference updated";
   }
 
   return String(value);
 }
 
-function buildActivityDetails(log) {
+function buildActivityDetails(log, currencyCode = "INR") {
+  if (log?.human_description) {
+    return log.human_description;
+  }
   if (log?.description) {
     return log.description;
   }
 
-  const keys = Object.keys(log?.new_values || {});
+  const keys = Object.keys(log?.new_values || {}).filter(
+    (k) => !HIDDEN_COMPARISON_FIELDS.has(k),
+  );
   if (keys.length === 0) {
-    return "No field changes recorded";
+    return "Activity recorded.";
   }
 
   if (log.entity_type === "auth") {
-    return "Security event recorded";
+    return "Security event recorded.";
   }
 
   if (keys.length === 1) {
     const key = keys[0];
-    const oldVal = formatValue(log.old_values?.[key]);
-    const newVal = formatValue(log.new_values?.[key]);
+    const oldVal = formatComparisonValue(
+      key,
+      log.old_values?.[key],
+      log,
+      currencyCode,
+    );
+    const newVal = formatComparisonValue(
+      key,
+      log.new_values?.[key],
+      log,
+      currencyCode,
+    );
     if (log.old_values) {
-      return `${formatFieldLabel(key)}: ${oldVal} → ${newVal}`;
+      return `${getReadableFieldLabel(key)}: ${oldVal} → ${newVal}`;
     }
-    return `Set ${formatFieldLabel(key)} to ${newVal}`;
+    return `Set ${getReadableFieldLabel(key)} to ${newVal}`;
   }
 
-  const labels = keys.slice(0, 3).map((key) => formatFieldLabel(key));
+  const labels = keys.slice(0, 3).map((key) => getReadableFieldLabel(key));
   const suffix = keys.length > 3 ? ` (+${keys.length - 3} more)` : "";
   const verb =
     log.action === "CREATE"
@@ -112,9 +331,29 @@ function buildActivityDetails(log) {
   return `${verb} ${labels.join(", ")}${suffix}`;
 }
 
-function getUserInitials(email) {
-  if (!email) return "SY";
-  return email.slice(0, 2).toUpperCase();
+function resolveComparisonKeys(log) {
+  if (!log) return [];
+  const allKeys = Array.from(
+    new Set([
+      ...Object.keys(log.old_values || {}),
+      ...Object.keys(log.new_values || {}),
+    ]),
+  ).filter((fieldKey) => !HIDDEN_COMPARISON_FIELDS.has(fieldKey));
+
+  if (!log.old_values) {
+    return allKeys.filter(
+      (fieldKey) =>
+        log.new_values?.[fieldKey] !== null &&
+        log.new_values?.[fieldKey] !== undefined &&
+        log.new_values?.[fieldKey] !== "",
+    );
+  }
+
+  return allKeys.filter((fieldKey) => {
+    const prev = log.old_values?.[fieldKey];
+    const next = log.new_values?.[fieldKey];
+    return JSON.stringify(prev ?? null) !== JSON.stringify(next ?? null);
+  });
 }
 
 // --------------------------------------------------
@@ -198,21 +437,28 @@ function ModuleBadge({ moduleName, entityType }) {
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${entry.className}`}
     >
-      <Icon size={12} />
+      <Icon size={12} aria-hidden="true" />
       {entry.label}
     </span>
   );
 }
 
-function ActionBadge({ action }) {
+function ActionBadge({ action, label }) {
   const normalized = (action || "").toUpperCase();
-  const label = normalized ? formatFieldLabel(normalized.toLowerCase()) : "Action";
+  const displayLabel =
+    label ||
+    ACTION_LABELS[normalized] ||
+    (normalized ? formatFieldLabel(normalized.toLowerCase()) : "Activity");
 
   const styles = {
     CREATE: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
     ACTIVATE: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
+    RESTORE: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
     LOGIN: "border-emerald-200/70 bg-emerald-50 text-emerald-700",
     UPDATE: "border-blue-200/70 bg-blue-50 text-[#3144D3]",
+    STATUS_CHANGE: "border-blue-200/70 bg-blue-50 text-[#3144D3]",
+    ASSIGN: "border-indigo-200/70 bg-indigo-50 text-indigo-700",
+    ARCHIVE: "border-slate-300 bg-slate-100 text-slate-700",
     LOGOUT: "border-slate-200 bg-slate-100 text-slate-700",
     PASSWORD_CHANGE: "border-indigo-200/70 bg-indigo-50 text-indigo-700",
     DEACTIVATE: "border-amber-200/70 bg-amber-50 text-amber-700",
@@ -228,7 +474,7 @@ function ActionBadge({ action }) {
         styles[normalized] || "border-slate-200 bg-slate-100 text-slate-700"
       }`}
     >
-      {label}
+      {displayLabel}
     </span>
   );
 }
@@ -248,6 +494,7 @@ function AuditLog() {
     security_events: 0,
   });
   const [userOptions, setUserOptions] = useState([]);
+  const [currencyCode, setCurrencyCode] = useState("INR");
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -264,6 +511,22 @@ function AuditLog() {
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedLog, setSelectedLog] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    getSettings()
+      .then((res) => {
+        if (active && res?.currency_code) {
+          setCurrencyCode(res.currency_code);
+        }
+      })
+      .catch(() => {
+        // Keep INR default if settings lookup fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -357,7 +620,7 @@ function AuditLog() {
     {
       key: "created_at",
       label: "Date & Time",
-      width: "18%",
+      width: "17%",
       render: (value) => (
         <span className="whitespace-nowrap text-slate-600">
           {formatDateTime(value, { includeSeconds: true })}
@@ -366,19 +629,26 @@ function AuditLog() {
     },
     {
       key: "actor_email",
-      label: "User",
+      label: "Performed By",
       width: "24%",
       render: (value, log) => {
         const email = value || log.user_email;
-        const display = email || "System";
+        const primaryName = log.actor_full_name || email || "System";
         return (
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#3144D3] text-[11px] font-bold text-white">
-              {getUserInitials(email)}
+              {getUserInitials(log.actor_full_name, email)}
             </span>
-            <span className="truncate font-medium text-[#111A33]">
-              {display}
-            </span>
+            <div className="min-w-0">
+              <span className="block truncate font-semibold text-[#111A33]">
+                {primaryName}
+              </span>
+              {log.actor_full_name && email && (
+                <span className="block truncate text-[11.5px] text-slate-500">
+                  {email}
+                </span>
+              )}
+            </div>
           </div>
         );
       },
@@ -386,7 +656,7 @@ function AuditLog() {
     {
       key: "module",
       label: "Module",
-      width: "14%",
+      width: "13%",
       render: (value, log) => (
         <ModuleBadge moduleName={value} entityType={log.entity_type} />
       ),
@@ -394,19 +664,21 @@ function AuditLog() {
     {
       key: "action",
       label: "Action",
-      width: "11%",
-      render: (value) => <ActionBadge action={value} />,
+      width: "13%",
+      render: (value, log) => (
+        <ActionBadge action={value} label={getReadableActionLabel(log)} />
+      ),
     },
     {
       key: "details",
-      label: "Details",
-      width: "26%",
+      label: "Description",
+      width: "25%",
       render: (_, log) => {
-        const summaryText = buildActivityDetails(log);
+        const summaryText = buildActivityDetails(log, currencyCode);
         return (
           <span
             title={summaryText}
-            className="block max-w-[280px] truncate text-slate-600"
+            className="block max-w-[300px] truncate text-slate-600"
           >
             {summaryText}
           </span>
@@ -424,17 +696,17 @@ function AuditLog() {
           <button
             type="button"
             onClick={() => setSelectedLog(log)}
-            aria-label="View details"
+            aria-label="View activity details"
             className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-slate-500 transition hover:border-indigo-100 hover:bg-indigo-50 hover:text-[#3144D3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] md:h-7 md:w-7"
           >
-            <Eye size={16} />
+            <Eye size={16} aria-hidden="true" />
           </button>
 
           <span
             role="tooltip"
             className="pointer-events-none absolute right-full top-1/2 z-40 mr-2 hidden -translate-y-1/2 whitespace-nowrap rounded-md bg-[#111A33] px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 sm:block"
           >
-            View Details
+            Activity Details
           </span>
         </div>
       ),
@@ -444,20 +716,10 @@ function AuditLog() {
   const startRecord = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const endRecord = Math.min(page * PAGE_SIZE, total);
   const pageNumbers = getPageNumbers(page, pages);
-
-  const comparisonKeys = selectedLog
-    ? Array.from(
-        new Set([
-          ...Object.keys(selectedLog.old_values || {}),
-          ...Object.keys(selectedLog.new_values || {}),
-        ]),
-      )
-    : [];
+  const comparisonKeys = resolveComparisonKeys(selectedLog);
 
   return (
     <div className="w-full space-y-3 px-4 py-3 lg:px-7 lg:py-3.5">
-      {/* TOP SUBTITLE & REFRESH */}
-
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 flex-1 text-[13px] leading-snug text-slate-500 sm:text-sm">
           Track and monitor system activities and user actions.
@@ -480,8 +742,6 @@ function AuditLog() {
           <span>Refresh</span>
         </Button>
       </div>
-
-      {/* SUMMARY KPI CARDS */}
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
         <SummaryCard
@@ -517,8 +777,6 @@ function AuditLog() {
         />
       </div>
 
-      {/* ERROR MESSAGE */}
-
       {error && (
         <div
           role="alert"
@@ -527,8 +785,6 @@ function AuditLog() {
           {error}
         </div>
       )}
-
-      {/* FILTER TOOLBAR */}
 
       <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-2.5">
         <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center">
@@ -543,7 +799,7 @@ function AuditLog() {
               type="search"
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search logs..."
+              placeholder="Search activities by user, order number or description..."
               className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10 sm:h-9"
               aria-label="Search audit log"
             />
@@ -573,13 +829,15 @@ function AuditLog() {
                 setUserFilter(event.target.value);
                 setPage(1);
               }}
-              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-44"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-48"
               aria-label="Filter by user"
             >
               <option value="">All Users</option>
               {userOptions.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.email}
+                  {item.full_name
+                    ? `${item.full_name} (${item.email})`
+                    : item.email}
                 </option>
               ))}
             </select>
@@ -590,7 +848,7 @@ function AuditLog() {
                 setActionFilter(event.target.value);
                 setPage(1);
               }}
-              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-32"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-36"
               aria-label="Filter by action"
             >
               <option value="">All Actions</option>
@@ -661,10 +919,7 @@ function AuditLog() {
         </div>
       </div>
 
-      {/* AUDIT TABLE / MOBILE CARDS */}
-
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-        {/* Mobile Audit Cards (< 768px) */}
         <div className="md:hidden" aria-busy={loading}>
           {loading ? (
             <div className="data-table__state" role="status" aria-live="polite">
@@ -681,7 +936,7 @@ function AuditLog() {
             <div className="divide-y divide-slate-200">
               {logs.map((log) => {
                 const email = log.actor_email || log.user_email;
-                const displayUser = email || "System";
+                const displayUser = log.actor_full_name || email || "System";
 
                 return (
                   <article key={log.id} className="space-y-2.5 p-3.5">
@@ -691,14 +946,19 @@ function AuditLog() {
                           aria-hidden="true"
                           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3144D3] text-[11px] font-bold text-white"
                         >
-                          {getUserInitials(email)}
+                          {getUserInitials(log.actor_full_name, email)}
                         </span>
 
                         <div className="min-w-0 flex-1">
-                          <p className="break-all text-[13px] font-semibold text-[#111A33]">
+                          <p className="truncate text-[13px] font-semibold text-[#111A33]">
                             {displayUser}
                           </p>
-                          <p className="mt-0.5 text-[11.5px] text-slate-500">
+                          {log.actor_full_name && email && (
+                            <p className="truncate text-[11.5px] text-slate-500">
+                              {email}
+                            </p>
+                          )}
+                          <p className="mt-0.5 text-[11.5px] text-slate-400">
                             {formatDateTime(log.created_at, {
                               includeSeconds: true,
                             })}
@@ -709,7 +969,7 @@ function AuditLog() {
                       <button
                         type="button"
                         onClick={() => setSelectedLog(log)}
-                        aria-label="View details"
+                        aria-label="View activity details"
                         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-[#3144D3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
                       >
                         <Eye size={17} aria-hidden="true" />
@@ -721,11 +981,14 @@ function AuditLog() {
                         moduleName={log.module}
                         entityType={log.entity_type}
                       />
-                      <ActionBadge action={log.action} />
+                      <ActionBadge
+                        action={log.action}
+                        label={getReadableActionLabel(log)}
+                      />
                     </div>
 
                     <p className="text-xs leading-relaxed text-slate-600">
-                      {buildActivityDetails(log)}
+                      {buildActivityDetails(log, currencyCode)}
                     </p>
                   </article>
                 );
@@ -734,7 +997,6 @@ function AuditLog() {
           )}
         </div>
 
-        {/* Desktop & Tablet Table (>= 768px) */}
         <div className="hidden md:block">
           <DataTable
             columns={columns}
@@ -745,8 +1007,6 @@ function AuditLog() {
             className="rounded-none! border-0!"
           />
         </div>
-
-        {/* PAGINATION FOOTER */}
 
         <div className="flex flex-col items-center justify-between gap-2.5 border-t border-slate-200 px-3.5 py-3 sm:flex-row sm:px-4 sm:py-2.5">
           <p className="text-center text-xs text-slate-500 sm:text-left">
@@ -805,13 +1065,13 @@ function AuditLog() {
         </div>
       </section>
 
-      {/* VIEW DETAILS DIALOG */}
+      {/* ACTIVITY DETAILS DIALOG */}
 
       <Dialog
         open={Boolean(selectedLog)}
         onClose={() => setSelectedLog(null)}
-        title="Audit Log Details"
-        description="Inspect who performed the change and compare previous and updated values."
+        title="Activity Details"
+        description="Summary of who performed the activity and what changed."
         size="large"
         footer={
           <div className="flex w-full justify-end sm:w-auto">
@@ -827,41 +1087,32 @@ function AuditLog() {
       >
         {selectedLog && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs sm:grid-cols-2">
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Audit ID
+                  Performed By
                 </span>
-                <span className="mt-0.5 block break-all font-mono text-[11px] text-[#111A33]">
-                  {selectedLog.id}
-                </span>
+                <div className="mt-1">
+                  <span className="block font-semibold text-[#111A33]">
+                    {selectedLog.actor_full_name ||
+                      selectedLog.actor_email ||
+                      selectedLog.user_email ||
+                      "System"}
+                  </span>
+                  {selectedLog.actor_full_name &&
+                    (selectedLog.actor_email || selectedLog.user_email) && (
+                      <span className="block text-[11.5px] text-slate-500">
+                        {selectedLog.actor_email || selectedLog.user_email}
+                      </span>
+                    )}
+                </div>
               </div>
 
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Timestamp
+                  User Role
                 </span>
-                <span className="mt-0.5 block font-medium text-[#111A33]">
-                  {formatDateTime(selectedLog.created_at, {
-                    includeSeconds: true,
-                  })}
-                </span>
-              </div>
-
-              <div>
-                <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Actor Email
-                </span>
-                <span className="mt-0.5 block font-semibold text-[#111A33]">
-                  {selectedLog.actor_email || selectedLog.user_email || "System"}
-                </span>
-              </div>
-
-              <div>
-                <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Actor Role
-                </span>
-                <span className="mt-0.5 block font-medium text-[#111A33]">
+                <span className="mt-1 block font-medium text-[#111A33]">
                   {selectedLog.actor_role
                     ? formatFieldLabel(selectedLog.actor_role)
                     : "System"}
@@ -885,43 +1136,39 @@ function AuditLog() {
                   Action
                 </span>
                 <div className="mt-1">
-                  <ActionBadge action={selectedLog.action} />
+                  <ActionBadge
+                    action={selectedLog.action}
+                    label={getReadableActionLabel(selectedLog)}
+                  />
                 </div>
               </div>
 
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Entity Type
+                  Related Record
                 </span>
-                <span className="mt-0.5 block font-medium text-[#111A33]">
-                  {formatFieldLabel(selectedLog.entity_type)}
-                </span>
-              </div>
-
-              <div>
-                <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  Entity ID
-                </span>
-                <span className="mt-0.5 block break-all font-mono text-[11px] text-[#111A33]">
-                  {selectedLog.entity_id}
+                <span className="mt-1 block font-semibold text-[#111A33]">
+                  {selectedLog.related_record || "Related record unavailable"}
                 </span>
               </div>
 
               <div>
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
-                  IP Address
+                  Date and Time
                 </span>
-                <span className="mt-0.5 block font-mono text-[11px] text-[#111A33]">
-                  {selectedLog.ip_address || "Unavailable"}
+                <span className="mt-1 block font-medium text-[#111A33]">
+                  {formatDateTime(selectedLog.created_at, {
+                    includeSeconds: true,
+                  })}
                 </span>
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <span className="block font-semibold uppercase tracking-wider text-slate-400">
                   Description
                 </span>
-                <span className="mt-0.5 block font-medium text-[#111A33]">
-                  {selectedLog.description || buildActivityDetails(selectedLog)}
+                <span className="mt-1 block font-medium leading-relaxed text-[#111A33]">
+                  {buildActivityDetails(selectedLog, currencyCode)}
                 </span>
               </div>
             </div>
@@ -933,7 +1180,7 @@ function AuditLog() {
 
               {comparisonKeys.length === 0 ? (
                 <p className="rounded-lg border border-slate-200 p-4 text-center text-xs text-slate-500">
-                  No field changes recorded.
+                  No field changes recorded for this activity.
                 </p>
               ) : (
                 <>
@@ -945,23 +1192,33 @@ function AuditLog() {
                         className="rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 text-xs"
                       >
                         <p className="font-semibold text-[#111A33]">
-                          {formatFieldLabel(fieldKey)}
+                          {getReadableFieldLabel(fieldKey)}
                         </p>
                         <div className="mt-1.5 grid grid-cols-2 gap-2">
                           <div className="min-w-0">
                             <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                              Previous
+                              Previous Value
                             </span>
                             <span className="mt-0.5 block break-words text-slate-500">
-                              {formatValue(selectedLog.old_values?.[fieldKey])}
+                              {formatComparisonValue(
+                                fieldKey,
+                                selectedLog.old_values?.[fieldKey],
+                                selectedLog,
+                                currencyCode,
+                              )}
                             </span>
                           </div>
                           <div className="min-w-0">
                             <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                              Updated
+                              Updated Value
                             </span>
                             <span className="mt-0.5 block break-words font-medium text-[#111A33]">
-                              {formatValue(selectedLog.new_values?.[fieldKey])}
+                              {formatComparisonValue(
+                                fieldKey,
+                                selectedLog.new_values?.[fieldKey],
+                                selectedLog,
+                                currencyCode,
+                              )}
                             </span>
                           </div>
                         </div>
@@ -990,13 +1247,23 @@ function AuditLog() {
                         {comparisonKeys.map((fieldKey) => (
                           <tr key={fieldKey}>
                             <td className="px-3 py-2 font-semibold text-[#111A33]">
-                              {formatFieldLabel(fieldKey)}
+                              {getReadableFieldLabel(fieldKey)}
                             </td>
                             <td className="px-3 py-2 text-slate-500">
-                              {formatValue(selectedLog.old_values?.[fieldKey])}
+                              {formatComparisonValue(
+                                fieldKey,
+                                selectedLog.old_values?.[fieldKey],
+                                selectedLog,
+                                currencyCode,
+                              )}
                             </td>
                             <td className="px-3 py-2 font-medium text-[#111A33]">
-                              {formatValue(selectedLog.new_values?.[fieldKey])}
+                              {formatComparisonValue(
+                                fieldKey,
+                                selectedLog.new_values?.[fieldKey],
+                                selectedLog,
+                                currencyCode,
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -1005,29 +1272,6 @@ function AuditLog() {
                   </div>
                 </>
               )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <h4 className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Previous JSON
-                </h4>
-                <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
-                  {selectedLog.old_values
-                    ? JSON.stringify(selectedLog.old_values, null, 2)
-                    : "null"}
-                </pre>
-              </div>
-              <div>
-                <h4 className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Updated JSON
-                </h4>
-                <pre className="max-h-36 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-[#111A33]">
-                  {selectedLog.new_values
-                    ? JSON.stringify(selectedLog.new_values, null, 2)
-                    : "null"}
-                </pre>
-              </div>
             </div>
           </div>
         )}

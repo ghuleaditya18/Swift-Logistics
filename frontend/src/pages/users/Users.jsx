@@ -64,6 +64,7 @@ const statusOptions = [
 ];
 
 const initialForm = {
+  full_name: "",
   email: "",
   password: "",
   role: "",
@@ -77,8 +78,26 @@ const initialForm = {
 // VALIDATION HELPER
 // --------------------------------------------------
 
-function validateUserForm(form, isEditing) {
+function formatUserLabel(user) {
+  if (!user) return "";
+  return user.full_name ? `${user.full_name} (${user.email})` : user.email;
+}
+
+function validateUserForm(form, isEditing, hadExistingName = false) {
   const errors = {};
+  const trimmedName = String(form.full_name || "").trim();
+
+  if (!isEditing) {
+    if (!trimmedName) {
+      errors.full_name = "Full name is required.";
+    } else if (trimmedName.length > 120) {
+      errors.full_name = "Full name cannot exceed 120 characters.";
+    }
+  } else if (hadExistingName && !trimmedName) {
+    errors.full_name = "Full name cannot be empty.";
+  } else if (trimmedName.length > 120) {
+    errors.full_name = "Full name cannot exceed 120 characters.";
+  }
 
   const emailError = validateEmailInput(form.email);
   if (emailError) {
@@ -393,9 +412,13 @@ function Users() {
     setSelectedUser(user);
     setForm({
       ...initialForm,
+      full_name: user.full_name || "",
       email: user.email,
       role: user.role,
       is_active: user.is_active,
+      licence_no: user.driver_details?.licence_no || "",
+      vehicle_type: user.driver_details?.vehicle_type || "",
+      vehicle_no: user.driver_details?.vehicle_no || "",
     });
     setFieldErrors({});
     setShowPassword(false);
@@ -440,7 +463,11 @@ function Users() {
     event.preventDefault();
     if (saving) return;
 
-    const validationErrors = validateUserForm(form, Boolean(selectedUser));
+    const validationErrors = validateUserForm(
+      form,
+      Boolean(selectedUser),
+      Boolean(selectedUser?.full_name),
+    );
 
     const needsDriverDetails =
       form.role === "driver" &&
@@ -473,11 +500,16 @@ function Users() {
       setFieldErrors({});
       setSuccess("");
 
+      const trimmedName = form.full_name.trim();
       const payload = {
         email: form.email.trim().toLowerCase(),
         role: form.role,
         is_active: form.is_active,
       };
+
+      if (!selectedUser || trimmedName) {
+        payload.full_name = trimmedName;
+      }
 
       if (!selectedUser) {
         payload.password = form.password;
@@ -546,7 +578,7 @@ function Users() {
       await updateUser(pendingAvailabilityUser.id, { is_active: nextActive });
 
       setSuccess(
-        `${pendingAvailabilityUser.email} is now marked as ${
+        `${formatUserLabel(pendingAvailabilityUser)} is now marked as ${
           nextActive ? "available" : "not available"
         }.`,
       );
@@ -587,7 +619,7 @@ function Users() {
 
       await deleteUser(pendingDeleteUser.id);
 
-      setSuccess(`${pendingDeleteUser.email} has been deleted.`);
+      setSuccess(`${formatUserLabel(pendingDeleteUser)} has been deleted.`);
       setPendingDeleteUser(null);
 
       if (users.length === 1 && page > 1) {
@@ -609,11 +641,28 @@ function Users() {
 
   const columns = [
     {
+      key: "full_name",
+      label: "User",
+      width: "24%",
+      render: (value, row) => (
+        <div className="min-w-0">
+          <span className="block truncate font-semibold text-[#111A33]">
+            {value || row.email}
+          </span>
+          {!value && (
+            <span className="block text-[11px] text-slate-400">
+              Name not set
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
       key: "email",
       label: "Email",
-      width: "34%",
+      width: "23%",
       render: (value) => (
-        <span className="block whitespace-nowrap font-medium text-[#111A33]">
+        <span className="block truncate text-slate-600" title={value}>
           {value}
         </span>
       ),
@@ -621,19 +670,19 @@ function Users() {
     {
       key: "role",
       label: "Role",
-      width: "15%",
+      width: "12%",
       render: (value) => <RoleBadge role={value} />,
     },
     {
       key: "is_active",
       label: "Status",
-      width: "14%",
+      width: "12%",
       render: (value) => <StatusBadge active={value} />,
     },
     {
       key: "created_at",
       label: "Created At",
-      width: "22%",
+      width: "15%",
       render: (value) => (
         <span className="whitespace-nowrap text-slate-600">
           {formatDateTime(value)}
@@ -643,7 +692,7 @@ function Users() {
     {
       key: "actions",
       label: "Actions",
-      width: "15%",
+      width: "14%",
       headerClassName: "text-right!",
       cellClassName: "text-right!",
       render: (_, user) => (
@@ -775,9 +824,9 @@ function Users() {
             type="search"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search by email..."
+            placeholder="Search by name or email..."
             className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10 sm:h-9"
-            aria-label="Search users by email"
+            aria-label="Search users by name or email"
           />
         </div>
 
@@ -853,10 +902,15 @@ function Users() {
                 <article key={user.id} className="space-y-2.5 p-3.5">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="break-all text-[13.5px] font-semibold text-[#111A33]">
-                        {user.email}
+                      <p className="truncate text-[13.5px] font-semibold text-[#111A33]">
+                        {user.full_name || user.email}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
+                      {user.full_name && (
+                        <p className="mt-0.5 break-all text-xs text-slate-500">
+                          {user.email}
+                        </p>
+                      )}
+                      <p className="mt-0.5 text-xs text-slate-400">
                         {formatDateTime(user.created_at)}
                       </p>
                     </div>
@@ -991,6 +1045,7 @@ function Users() {
         <form
           id="user-form"
           onSubmit={handleSubmit}
+          noValidate
           className="space-y-2.5 [&_.form-field]:mb-2.5"
         >
           {error && (
@@ -1001,6 +1056,18 @@ function Users() {
               {error}
             </div>
           )}
+
+          <TextInput
+            name="full_name"
+            label="Full Name"
+            value={form.full_name}
+            onChange={handleChange}
+            placeholder="Enter full name (e.g. Aditya Ghule)"
+            error={fieldErrors.full_name}
+            maxLength={120}
+            required={!selectedUser || Boolean(selectedUser.full_name)}
+            autoComplete="name"
+          />
 
           <TextInput
             name="email"
@@ -1211,7 +1278,7 @@ function Users() {
           <p className="text-sm leading-6 text-slate-600">
             Are you sure you want to mark{" "}
             <strong className="font-semibold text-[#111A33]">
-              {pendingAvailabilityUser?.email}
+              {formatUserLabel(pendingAvailabilityUser)}
             </strong>{" "}
             as{" "}
             {pendingAvailabilityUser?.is_active ? "not available" : "available"}
@@ -1272,7 +1339,7 @@ function Users() {
           <p className="text-sm leading-6 text-slate-600">
             Are you sure you want to permanently delete{" "}
             <strong className="font-semibold text-[#111A33]">
-              {pendingDeleteUser?.email}
+              {formatUserLabel(pendingDeleteUser)}
             </strong>
             ?
           </p>

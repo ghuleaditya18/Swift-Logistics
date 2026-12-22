@@ -77,6 +77,14 @@ export const formatFieldLabel = (key = "") =>
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
 
+export const formatCurrency = (amount, currencyCode = "INR") => {
+  if (amount == null || amount === "") return "—";
+  const numeric = Number(amount);
+  if (Number.isNaN(numeric)) return "—";
+  const symbol = currencyCode === "INR" ? "₹" : `${currencyCode} `;
+  return `${symbol}${numeric.toFixed(2)}`;
+};
+
 export const getPageNumbers = (currentPage, totalPages) => {
   if (totalPages <= 5) {
     return Array.from({ length: totalPages }, (_, index) => index + 1);

@@ -8,7 +8,15 @@ import {
   LogOut,
 } from "lucide-react";
 
-function getInitials(email, roleName) {
+function getInitials(fullName, email, roleName) {
+  const trimmedName = String(fullName || "").trim();
+  if (trimmedName) {
+    const parts = trimmedName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return trimmedName.slice(0, 2).toUpperCase();
+  }
   if (email && email.length >= 2) {
     return email.slice(0, 2).toUpperCase();
   }
@@ -17,6 +25,7 @@ function getInitials(email, roleName) {
 
 function Header({
   onMenuClick,
+  userFullName = "",
   userEmail = "",
   role = "",
   title = "Dashboard",
@@ -32,7 +41,8 @@ function Header({
     ? role.charAt(0).toUpperCase() + role.slice(1)
     : "Staff";
 
-  const initials = getInitials(userEmail, roleName);
+  const displayIdentity = String(userFullName || "").trim() || roleName;
+  const initials = getInitials(userFullName, userEmail, roleName);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -104,7 +114,7 @@ function Header({
             </span>
 
             <span className="hidden text-sm font-semibold text-[#111A33] sm:inline">
-              {roleName}
+              {displayIdentity}
             </span>
 
             <ChevronDown
@@ -119,7 +129,10 @@ function Header({
               className="absolute right-0 z-50 mt-2 w-60 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg"
             >
               <div className="border-b border-slate-100 px-3.5 py-2.5">
-                <p className="text-xs font-semibold text-[#111A33]">
+                <p className="truncate text-xs font-semibold text-[#111A33]">
+                  {displayIdentity}
+                </p>
+                <p className="mt-0.5 text-[11px] font-medium text-[#3144D3]">
                   {roleName}
                 </p>
                 {userEmail && (

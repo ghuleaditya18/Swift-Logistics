@@ -25,3 +25,7 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Uploaded proof files
+uploads/
+backend/uploads/

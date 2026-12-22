@@ -89,6 +89,17 @@ function formatDuration(seconds) {
   return mins > 0 ? `${hrs} hr ${mins} mins` : `${hrs} hr${hrs === 1 ? "" : "s"}`;
 }
 
+function formatAccuracy(meters) {
+  if (meters == null || !Number.isFinite(Number(meters)) || Number(meters) <= 0) {
+    return null;
+  }
+  const rounded = Math.round(Number(meters));
+  if (rounded < 1000) {
+    return `±${rounded} m`;
+  }
+  return `±${(rounded / 1000).toFixed(1)} km`;
+}
+
 function SectionHeader({ icon: Icon, title, description }) {
   return (
     <div className="mb-4 flex items-start gap-3 border-b border-slate-100 pb-3">
@@ -203,8 +214,11 @@ function NewOrder() {
   });
   const [geolocationState, setGeolocationState] = useState({
     loading: false,
+    statusText: "",
     error: "",
     message: "",
+    accuracyMeters: null,
+    canRetry: false,
   });
 
   // Live backend Quote Preview state
@@ -217,6 +231,7 @@ function NewOrder() {
   // Guards against stale async responses and prevents search re-trigger on auto-fill
   const geocodeSeqRef = useRef({ pickup: 0, drop: 0 });
   const searchSeqRef = useRef({ pickup: 0, drop: 0 });
+  const geolocationSeqRef = useRef(0);
   const skipSearchNextRef = useRef({ pickup: false, drop: false });
 
   // Fetch Settings-driven regional country code
@@ -560,7 +575,11 @@ function NewOrder() {
       ...(isPickup ? { pickupMessage: "" } : { dropMessage: "" }),
     }));
     if (isPickup) {
-      setGeolocationState((prev) => ({ ...prev, message: "" }));
+      setGeolocationState((prev) => ({
+        ...prev,
+        message: "",
+        accuracyMeters: null,
+      }));
     }
     setSubmitError("");
   };
@@ -722,8 +741,8 @@ function NewOrder() {
     }));
   };
 
-  // Browser Geolocation ("Use My Current Location" / "Locate Me")
-  const handleUseCurrentLocation = () => {
+  // Browser Geolocation ("Use My Current Location" / "Locate Me") with permission detection & single safe retry
+  const handleUseCurrentLocation = async () => {
     if (
       typeof navigator === "undefined" ||
       !navigator.geolocation ||
@@ -731,65 +750,178 @@ function NewOrder() {
     ) {
       setGeolocationState({
         loading: false,
+        statusText: "",
         error:
-          "Geolocation is not supported by this browser. Search or click the map instead.",
+          "Geolocation is not supported by this browser. Search an address or click the map instead.",
         message: "",
+        accuracyMeters: null,
+        canRetry: false,
       });
       return;
     }
 
+    const reqSeq = ++geolocationSeqRef.current;
     setActivePinTarget("pickup");
-    setGeolocationState({ loading: true, error: "", message: "" });
 
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const lat = Number(position?.coords?.latitude);
-        const lng = Number(position?.coords?.longitude);
-        if (
-          Number.isNaN(lat) ||
-          Number.isNaN(lng) ||
-          (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001)
-        ) {
+    // Detect explicit browser permission denial before requesting coordinates
+    try {
+      if (typeof navigator.permissions?.query === "function") {
+        const perm = await navigator.permissions.query({
+          name: "geolocation",
+        });
+        if (geolocationSeqRef.current !== reqSeq) return;
+        if (perm?.state === "denied") {
           setGeolocationState({
             loading: false,
+            statusText: "",
             error:
-              "Device returned invalid coordinates. Please select pickup on the map.",
+              "Browser location permission is denied. Allow location access in browser site settings, or search an address / click the map.",
             message: "",
+            accuracyMeters: null,
+            canRetry: false,
           });
           return;
         }
+      }
+    } catch {
+      // Permissions API may be unavailable or unsupported for geolocation; continue safely.
+    }
 
-        setGeolocationState({
-          loading: false,
-          error: "",
-          message: "Current device coordinates captured for pickup.",
-        });
-        await handleSelectPin("pickup", {
-          lat: lat.toFixed(6),
-          lng: lng.toFixed(6),
-        });
-      },
-      (geoError) => {
-        let errorMessage =
-          "Current location is unavailable. Please select pickup on the map.";
-        if (geoError?.code === 1) {
-          errorMessage =
-            "Location permission denied. Enable browser location access or search an address.";
-        } else if (geoError?.code === 3) {
-          errorMessage =
-            "Current location request timed out. Try again or select pickup on the map.";
-        }
-        setGeolocationState({
-          loading: false,
-          error: errorMessage,
-          message: "",
-        });
-      },
+    setGeolocationState({
+      loading: true,
+      statusText: "Locating...",
+      error: "",
+      message: "",
+      accuracyMeters: null,
+      canRetry: false,
+    });
+
+    const attemptPosition = (options, allowRetry) => {
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          if (geolocationSeqRef.current !== reqSeq) return;
+
+          const lat = Number(position?.coords?.latitude);
+          const lng = Number(position?.coords?.longitude);
+          const rawAccuracy = Number(position?.coords?.accuracy);
+          const accuracyMeters =
+            Number.isFinite(rawAccuracy) && rawAccuracy > 0
+              ? Math.round(rawAccuracy)
+              : null;
+
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            lat < -90 ||
+            lat > 90 ||
+            lng < -180 ||
+            lng > 180 ||
+            (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001)
+          ) {
+            setGeolocationState({
+              loading: false,
+              statusText: "",
+              error:
+                "Device returned invalid coordinates. Any previously confirmed pickup pin was preserved.",
+              message: "",
+              accuracyMeters: null,
+              canRetry: true,
+            });
+            return;
+          }
+
+          const accText = formatAccuracy(accuracyMeters);
+          const coarseNote =
+            accuracyMeters != null && accuracyMeters > 500
+              ? " Accuracy is coarse — verify the pin on the map."
+              : "";
+
+          setGeolocationState({
+            loading: false,
+            statusText: "",
+            error: "",
+            message: accText
+              ? `Current device coordinates captured (${accText} accuracy).${coarseNote}`
+              : "Current device coordinates captured for pickup.",
+            accuracyMeters,
+            canRetry: false,
+          });
+
+          await handleSelectPin("pickup", {
+            lat: lat.toFixed(6),
+            lng: lng.toFixed(6),
+          });
+        },
+        (geoError) => {
+          if (geolocationSeqRef.current !== reqSeq) return;
+
+          const code = geoError?.code;
+          if (code === 1) {
+            setGeolocationState({
+              loading: false,
+              statusText: "",
+              error:
+                "Location permission denied by browser. Enable location access in site settings or select pickup on the map.",
+              message: "",
+              accuracyMeters: null,
+              canRetry: false,
+            });
+            return;
+          }
+
+          if ((code === 2 || code === 3) && allowRetry) {
+            setGeolocationState({
+              loading: true,
+              statusText:
+                code === 3
+                  ? "Retrying location..."
+                  : "Retrying standard location...",
+              error: "",
+              message: "",
+              accuracyMeters: null,
+              canRetry: false,
+            });
+            attemptPosition(
+              {
+                enableHighAccuracy: false,
+                timeout: 10000,
+                maximumAge: 60000,
+              },
+              false,
+            );
+            return;
+          }
+
+          let errorMessage =
+            "Unable to read current location. Previously confirmed pickup coordinates were preserved — select pickup on the map.";
+          if (code === 2) {
+            errorMessage =
+              "Device location is unavailable (Windows/OS location services did not return a position; device GPS availability is unverified). Previously confirmed pickup coordinates were preserved.";
+          } else if (code === 3) {
+            errorMessage =
+              "Current location request timed out. Previously confirmed pickup coordinates were preserved — try again or select pickup on the map.";
+          }
+
+          setGeolocationState({
+            loading: false,
+            statusText: "",
+            error: errorMessage,
+            message: "",
+            accuracyMeters: null,
+            canRetry: true,
+          });
+        },
+        options,
+      );
+    };
+
+    attemptPosition(
       {
         enableHighAccuracy: true,
-        timeout: 10000,
+        timeout: 8000,
         maximumAge: 30000,
       },
+      true,
     );
   };
 
@@ -985,7 +1117,7 @@ function NewOrder() {
                   >
                     <LocateFixed size={13} aria-hidden="true" />
                     {geolocationState.loading
-                      ? "Locating..."
+                      ? geolocationState.statusText || "Locating..."
                       : "Use My Current Location"}
                   </Button>
                 </div>
@@ -1082,9 +1214,23 @@ function NewOrder() {
                   )}
 
                 {geolocationState.error && (
-                  <p role="alert" className="text-xs font-medium text-red-600">
-                    {geolocationState.error}
-                  </p>
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700"
+                  >
+                    <span className="min-w-0 flex-1">
+                      {geolocationState.error}
+                    </span>
+                    {geolocationState.canRetry && !geolocationState.loading && (
+                      <button
+                        type="button"
+                        onClick={handleUseCurrentLocation}
+                        className="shrink-0 rounded border border-red-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                      >
+                        Retry Location
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {geolocationState.message && !geolocationState.error && (
@@ -1267,6 +1413,7 @@ function NewOrder() {
                 onSelectPin={handleSelectPin}
                 onRequestCurrentLocation={handleUseCurrentLocation}
                 locatingCurrent={geolocationState.loading}
+                locatingLabel={geolocationState.statusText || "Locating..."}
                 countryCode={locationConfig.country_code}
                 reverseGeocodingTarget={
                   reverseGeoState.pickupLoading
@@ -1395,10 +1542,21 @@ function NewOrder() {
                       {quote.fallback_used ? "Estimated Distance" : "Road Distance"}
                     </span>
                     {formattedDuration && (
-                      <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-slate-500">
-                        <Clock size={11} aria-hidden="true" />
-                        Est. travel time: {formattedDuration}
-                      </span>
+                      <div className="mt-0.5 space-y-0.5">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                          <Clock size={11} aria-hidden="true" />
+                          {quote.travel_time_label ||
+                            "Estimated car travel time"}
+                          : {formattedDuration}
+                        </span>
+                        {!quote.fallback_used && quote.traffic_model && (
+                          <span className="block text-[10px] text-slate-500">
+                            {quote.traffic_model === "approximated"
+                              ? "Approximated traffic model (not live traffic)"
+                              : "Free-flow speed model"}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                   <div className="text-right">

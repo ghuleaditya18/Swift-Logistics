@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 class AuditLogUserOption(BaseModel):
     id: UUID
+    full_name: str | None = None
     email: str
 
 
@@ -21,15 +22,20 @@ class AuditLogItem(BaseModel):
     id: UUID
     user_id: UUID | None
     user_email: str | None = None
+    actor_full_name: str | None = None
     actor_email: str | None = None
     actor_role: str | None = None
     module: str | None = None
     action: str
+    action_label: str | None = None
     entity_type: str
     entity_id: UUID
+    related_record: str | None = None
     description: str | None = None
+    human_description: str | None = None
     old_values: dict[str, Any] | None = None
     new_values: dict[str, Any]
+    resolved_references: dict[str, str] | None = None
     ip_address: str | None = None
     request_id: str | None = None
     created_at: datetime

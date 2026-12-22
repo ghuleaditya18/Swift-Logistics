@@ -100,6 +100,9 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
       provider_name: "geoapify",
       fallback_used: false,
       duration_seconds: 1440,
+      routing_mode: "drive",
+      traffic_model: "approximated",
+      travel_time_label: "Estimated car travel time",
       route_geometry: [
         [18.5204, 73.8567],
         [18.5913, 73.7389],
@@ -200,7 +203,12 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
     });
 
     expect(await screen.findByText(/Geoapify Routing/i)).toBeInTheDocument();
-    expect(screen.getByText(/Est\. travel time: 24 mins/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Estimated car travel time: 24 mins/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Approximated traffic model \(not live traffic\)/i),
+    ).toBeInTheDocument();
     expect(screen.getByText("₹25.10")).toBeInTheDocument();
     expect(screen.getByTestId("mock-polyline")).toBeInTheDocument();
 
@@ -300,7 +308,7 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
     });
   });
 
-  it("handles Use My Current Location success, permission denied, timeout, and reverse geocoding failure", async () => {
+  it("handles Use My Current Location permission detection, single retry, position unavailable, accuracy display, and coordinate preservation", async () => {
     const mockGetCurrentPosition = vi.fn();
     Object.defineProperty(navigator, "geolocation", {
       configurable: true,
@@ -321,7 +329,30 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
 
     renderNewOrder();
 
-    // Permission denied
+    // Browser Permissions API reports denied -> surfaces clear message without calling getCurrentPosition
+    Object.defineProperty(navigator, "permissions", {
+      configurable: true,
+      value: {
+        query: vi.fn().mockResolvedValueOnce({ state: "denied" }),
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Use My Current Location/i }),
+    );
+    expect(
+      await screen.findByText(/Browser location permission is denied/i),
+    ).toBeInTheDocument();
+    expect(mockGetCurrentPosition).not.toHaveBeenCalled();
+
+    // Reset permissions to prompt
+    Object.defineProperty(navigator, "permissions", {
+      configurable: true,
+      value: {
+        query: vi.fn().mockResolvedValue({ state: "prompt" }),
+      },
+    });
+
+    // Permission denied callback (code 1) does not retry
     mockGetCurrentPosition.mockImplementationOnce((_, errCb) =>
       errCb({ code: 1 }),
     );
@@ -329,24 +360,28 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
       screen.getByRole("button", { name: /Use My Current Location/i }),
     );
     expect(
-      await screen.findByText(/Location permission denied/i),
+      await screen.findByText(/Location permission denied by browser/i),
     ).toBeInTheDocument();
+    expect(mockGetCurrentPosition).toHaveBeenCalledTimes(1);
 
-    // Timeout
-    mockGetCurrentPosition.mockImplementationOnce((_, errCb) =>
-      errCb({ code: 3 }),
-    );
+    // Timeout (code 3) triggers single retry -> if retry also times out, shows timeout error
+    mockGetCurrentPosition
+      .mockImplementationOnce((_, errCb) => errCb({ code: 3 }))
+      .mockImplementationOnce((_, errCb) => errCb({ code: 3 }));
     fireEvent.click(
       screen.getByRole("button", { name: /Use My Current Location/i }),
     );
     expect(
       await screen.findByText(/Current location request timed out/i),
     ).toBeInTheDocument();
+    expect(mockGetCurrentPosition).toHaveBeenCalledTimes(3);
 
-    // Success -> reverse geocodes into Pickup Address
-    mockGetCurrentPosition.mockImplementationOnce((okCb) =>
-      okCb({ coords: { latitude: 17.385, longitude: 78.4867 } }),
-    );
+    // Position unavailable (code 2) first attempt, then single safe retry succeeds with accuracy
+    mockGetCurrentPosition
+      .mockImplementationOnce((_, errCb) => errCb({ code: 2 }))
+      .mockImplementationOnce((okCb) =>
+        okCb({ coords: { latitude: 17.385, longitude: 78.4867, accuracy: 28 } }),
+      );
     fireEvent.click(
       screen.getByRole("button", { name: /Use My Current Location/i }),
     );
@@ -354,12 +389,28 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
       expect(screen.getByLabelText(/Pickup Address/i)).toHaveValue(
         "Live GPS Street, Hyderabad",
       );
+      expect(screen.getByText(/±28 m accuracy/i)).toBeInTheDocument();
       expect(screen.getByText(/17\.38500° N, 78\.48670° E/)).toBeInTheDocument();
     });
 
+    // Failed subsequent geolocation (code 2 twice) preserves previously confirmed pickup coordinates
+    mockGetCurrentPosition
+      .mockImplementationOnce((_, errCb) => errCb({ code: 2 }))
+      .mockImplementationOnce((_, errCb) => errCb({ code: 2 }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Use My Current Location/i }),
+    );
+    expect(
+      await screen.findByText(/Device location is unavailable/i),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Pickup Address/i)).toHaveValue(
+      "Live GPS Street, Hyderabad",
+    );
+    expect(screen.getByText(/17\.38500° N, 78\.48670° E/)).toBeInTheDocument();
+
     // Reverse geocoding failure keeps new coordinates, clears old address, allows manual fallback
     mockGetCurrentPosition.mockImplementationOnce((okCb) =>
-      okCb({ coords: { latitude: 19.076, longitude: 72.8777 } }),
+      okCb({ coords: { latitude: 19.076, longitude: 72.8777, accuracy: 15 } }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: /Use My Current Location/i }),
@@ -380,5 +431,7 @@ describe("NewOrder Leaflet & Geoapify Synchronization", () => {
     expect(
       screen.getByText(/Pickup location coordinates confirmed/i),
     ).toBeInTheDocument();
+
+    delete navigator.permissions;
   });
 });

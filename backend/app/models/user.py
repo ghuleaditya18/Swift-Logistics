@@ -12,7 +12,7 @@ from sqlalchemy import (
     String,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base, TimestampMixin
 from app.models.enums import UserRole
@@ -30,9 +30,19 @@ class User(TimestampMixin, Base):
             name="ck_users_email_lowercase",
         ),
         CheckConstraint(
+            "full_name IS NULL OR length(btrim(full_name)) > 0",
+            name="ck_users_full_name_non_empty",
+        ),
+        CheckConstraint(
             "failed_login_attempts >= 0",
             name="ck_users_failed_login_attempts",
         ),
+    )
+
+    full_name: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+        index=True,
     )
 
     email: Mapped[str] = mapped_column(
@@ -81,3 +91,14 @@ class User(TimestampMixin, Base):
         back_populates="user",
         uselist=False,
     )
+
+    @validates("full_name")
+    def validate_full_name(self, _key: str, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Full name cannot be empty or whitespace.")
+        if len(stripped) > 120:
+            raise ValueError("Full name cannot exceed 120 characters.")
+        return stripped

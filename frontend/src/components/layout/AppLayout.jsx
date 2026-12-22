@@ -128,6 +128,7 @@ function AppLayout() {
         <Header
           title={pageTitle}
           breadcrumb={pageBreadcrumb}
+          userFullName={user?.full_name || ""}
           userEmail={user?.email || ""}
           role={user?.role || ""}
           onMenuClick={() => setMobileOpen(true)}
