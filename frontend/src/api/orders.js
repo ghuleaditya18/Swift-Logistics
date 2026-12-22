@@ -5,8 +5,43 @@ export const getOrders = async (params = {}) => {
   return response.data;
 };
 
+export const getOrderDrivers = async (params = {}) => {
+  const response = await api.get("/orders/drivers", { params });
+  return response.data;
+};
+
+export const updateOrderStatus = async (orderId, payload) => {
+  const response = await api.post(`/orders/${orderId}/status`, payload);
+  return response.data;
+};
+
+export const getOrderEvents = async (orderId) => {
+  const response = await api.get(`/orders/${orderId}/events`);
+  return response.data;
+};
+
 export const createOrder = async (payload) => {
   const response = await api.post("/orders", payload);
+  return response.data;
+};
+
+export const updateOrder = async (orderId, payload) => {
+  const response = await api.patch(`/orders/${orderId}`, payload);
+  return response.data;
+};
+
+export const archiveOrder = async (orderId, payload = {}) => {
+  const response = await api.post(`/orders/${orderId}/archive`, payload);
+  return response.data;
+};
+
+export const bulkArchiveOrders = async (payload) => {
+  const response = await api.post("/orders/bulk-archive", payload);
+  return response.data;
+};
+
+export const restoreOrder = async (orderId) => {
+  const response = await api.post(`/orders/${orderId}/restore`);
   return response.data;
 };
 

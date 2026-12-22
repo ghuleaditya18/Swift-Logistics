@@ -1,28 +1,58 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
+from decimal import Decimal, ROUND_HALF_UP
 import math
+from pathlib import Path
+import re
 import secrets
+import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.models.enums import OrderStatus
+from app.core.config import settings
+from app.models.driver import Driver
+from app.models.enums import (
+    DriverStatus,
+    OrderCategory,
+    OrderStatus,
+    UserRole,
+)
+from app.models.invoice import Invoice
 from app.models.order import Order
 from app.models.order_event import OrderEvent
+from app.models.proof import Proof
 from app.models.user import User
-from app.providers.distance_provider import DistanceService, build_distance_service
+from app.providers.distance_provider import (
+    DistanceService,
+    VehicleSpecs,
+    build_distance_service,
+    select_routing_profile,
+    validate_coordinates,
+)
 from app.schemas.orders import (
     CustomerLookupResponse,
+    DriverOptionItem,
+    DriverOptionsResponse,
     LocationConfigResponse,
+    OrderArchiveRequest,
+    OrderBulkArchiveRequest,
+    OrderBulkArchiveResponse,
     OrderCreate,
+    OrderEventItem,
+    OrderEventsResponse,
     OrderListResponse,
     OrderQuoteRequest,
     OrderQuoteResponse,
     OrderResponse,
+    OrderStatusTransitionResponse,
+    OrderStatusUpdateRequest,
+    OrderUpdate,
 )
 from app.schemas.settings import normalize_phone_number
 from app.services.audit_service import record_audit_log
@@ -31,6 +61,67 @@ from app.services.pricing_service import (
     quote_order_pricing,
 )
 from app.services.settings_service import get_settings
+
+
+ORDER_SORT_COLUMNS = {
+    "created_at": Order.created_at,
+    "number": Order.number,
+    "customer_name": Order.customer_name,
+    "status": Order.status,
+    "total": Order.total,
+    "weight_kg": Order.weight_kg,
+    "distance_km": Order.distance_km,
+    "category": Order.category,
+    "updated_at": Order.updated_at,
+    "archived_at": Order.archived_at,
+}
+
+ALLOWED_STATUS_TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], dict[str, object]] = {
+    (OrderStatus.PENDING, OrderStatus.ASSIGNED): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DISPATCHER}),
+        "allow_system": True,
+    },
+    (OrderStatus.ASSIGNED, OrderStatus.PENDING): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DISPATCHER, UserRole.DRIVER}),
+        "allow_system": False,
+    },
+    (OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DRIVER}),
+        "allow_system": False,
+    },
+    (OrderStatus.IN_TRANSIT, OrderStatus.DELIVERED): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DRIVER}),
+        "allow_system": False,
+    },
+    (OrderStatus.IN_TRANSIT, OrderStatus.FAILED): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DRIVER}),
+        "allow_system": True,
+    },
+    (OrderStatus.FAILED, OrderStatus.PENDING): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DISPATCHER}),
+        "allow_system": True,
+    },
+    (OrderStatus.PENDING, OrderStatus.CANCELLED): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DISPATCHER}),
+        "allow_system": False,
+    },
+    (OrderStatus.ASSIGNED, OrderStatus.CANCELLED): {
+        "roles": frozenset({UserRole.ADMIN, UserRole.DISPATCHER}),
+        "allow_system": False,
+    },
+}
+
+MAX_RETRY_COUNT = 3
+MAX_PROOF_FILE_BYTES = 5 * 1024 * 1024
+ALLOWED_PROOF_EXTENSIONS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+ALLOWED_PROOF_CONTENT_TYPES = frozenset(ALLOWED_PROOF_EXTENSIONS.values())
+MONEY_QUANT = Decimal("0.01")
+TAX_RATE_QUANT = Decimal("0.0001")
 
 
 def _resolve_order_date_str(time_zone: str) -> str:
@@ -69,6 +160,33 @@ async def generate_order_number(
     return f"{prefix}{next_seq:04d}"
 
 
+async def generate_invoice_number(
+    db: AsyncSession,
+    *,
+    time_zone: str,
+) -> str:
+    """Generate concurrency-safe INV-YYYYMMDD-NNNN using pg_advisory_xact_lock."""
+    date_str = _resolve_order_date_str(time_zone)
+    lock_key = int(f"2{date_str}")
+    await db.execute(select(func.pg_advisory_xact_lock(lock_key)))
+
+    prefix = f"INV-{date_str}-"
+    latest = await db.scalar(
+        select(Invoice.number)
+        .where(Invoice.number.like(f"{prefix}%"))
+        .order_by(Invoice.number.desc())
+        .limit(1)
+    )
+
+    next_seq = 1
+    if latest:
+        suffix = latest.rsplit("-", 1)[-1]
+        if suffix.isdigit():
+            next_seq = int(suffix) + 1
+
+    return f"{prefix}{next_seq:04d}"
+
+
 async def generate_unique_tracking_code(db: AsyncSession) -> str:
     for _ in range(5):
         candidate = secrets.token_urlsafe(16)
@@ -90,11 +208,16 @@ async def get_order_quote(
     distance_service: DistanceService | None = None,
 ) -> OrderQuoteResponse:
     svc = distance_service or build_distance_service()
+    profile = select_routing_profile(
+        None,
+        default_mode=settings.GEOAPIFY_ROUTING_MODE,
+    )
     dist_result = await svc.calculate_distance(
         payload.pickup_lat,
         payload.pickup_lng,
         payload.drop_lat,
         payload.drop_lng,
+        routing_mode=profile.mode,
     )
     pricing = await quote_order_pricing(
         db,
@@ -108,6 +231,11 @@ async def get_order_quote(
         fallback_used=dist_result.fallback_used,
         duration_seconds=dist_result.duration_seconds,
         route_geometry=dist_result.route_geometry,
+        routing_mode=dist_result.routing_mode,
+        traffic_model=dist_result.traffic_model,
+        travel_time_label=(
+            profile.label if dist_result.duration_seconds is not None else None
+        ),
         currency_code=pricing.currency_code,
         base_amount=pricing.base_amount,
         rate_per_km=pricing.rate_per_km,
@@ -121,6 +249,39 @@ async def get_order_quote(
         tax=pricing.tax,
         final_total=pricing.final_total,
     )
+
+
+async def estimate_order_travel_eta(
+    order: Order,
+    *,
+    driver: Driver | None = None,
+    vehicle_specs: VehicleSpecs | None = None,
+    distance_service: DistanceService | None = None,
+) -> dict[str, object]:
+    """Recalculate ETA using vehicle-aware routing without mutating frozen pricing."""
+    svc = distance_service or build_distance_service()
+    profile = select_routing_profile(
+        driver.vehicle_type if driver is not None else None,
+        vehicle_specs=vehicle_specs,
+        default_mode=settings.GEOAPIFY_ROUTING_MODE,
+    )
+    dist_result = await svc.calculate_distance(
+        order.pickup_lat,
+        order.pickup_lng,
+        order.drop_lat,
+        order.drop_lng,
+        routing_mode=profile.mode,
+    )
+    return {
+        "order_id": order.id,
+        "duration_seconds": dist_result.duration_seconds,
+        "routing_mode": dist_result.routing_mode or profile.mode,
+        "traffic_model": dist_result.traffic_model,
+        "travel_time_label": profile.label,
+        "specs_verified": profile.specs_verified,
+        "notes": profile.notes,
+        "fallback_used": dist_result.fallback_used,
+    }
 
 
 async def create_order(
@@ -306,31 +467,1297 @@ async def lookup_customer_by_phone(
     )
 
 
+def _serialize_order_row(
+    order: Order,
+    *,
+    driver_full_name: str | None = None,
+    driver_email: str | None = None,
+    driver_vehicle_type=None,
+    driver_vehicle_no: str | None = None,
+    archived_by_full_name: str | None = None,
+    archived_by_email: str | None = None,
+) -> OrderResponse:
+    return OrderResponse.model_validate(order).model_copy(
+        update={
+            "driver_full_name": driver_full_name,
+            "driver_email": driver_email,
+            "driver_vehicle_type": driver_vehicle_type,
+            "driver_vehicle_no": driver_vehicle_no,
+            "archived_by_full_name": archived_by_full_name,
+            "archived_by_email": archived_by_email,
+        }
+    )
+
+
 async def list_orders(
     db: AsyncSession,
     *,
+    actor: User | None = None,
     page: int = 1,
     page_size: int = 20,
+    q: str | None = None,
+    status: OrderStatus | None = None,
+    driver_id: uuid.UUID | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    category: OrderCategory | None = None,
+    archived: bool = False,
+    sort_by: str = "created_at",
+    sort_order: str = "desc",
 ) -> OrderListResponse:
-    total = await db.scalar(select(func.count(Order.id))) or 0
+    if sort_by not in ORDER_SORT_COLUMNS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid sort field '{sort_by}'.",
+        )
+
+    if sort_order not in ("asc", "desc"):
+        raise HTTPException(
+            status_code=422,
+            detail="sort_order must be 'asc' or 'desc'.",
+        )
+
+    if from_date is not None and to_date is not None and from_date > to_date:
+        raise HTTPException(
+            status_code=422,
+            detail="from_date cannot be after to_date.",
+        )
+
+    filters = []
+
+    if actor is not None and actor.role == UserRole.DRIVER:
+        if archived:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to view archived orders.",
+            )
+        actor_driver_id = await db.scalar(
+            select(Driver.id).where(Driver.user_id == actor.id).limit(1)
+        )
+        if driver_id is not None and (
+            actor_driver_id is None or driver_id != actor_driver_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to view another driver's orders.",
+            )
+        if actor_driver_id is None:
+            return OrderListResponse(
+                items=[],
+                total=0,
+                page=page,
+                page_size=page_size,
+                pages=1,
+            )
+        filters.append(Order.driver_id == actor_driver_id)
+    elif actor is not None and actor.role not in (
+        UserRole.ADMIN,
+        UserRole.DISPATCHER,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to view orders.",
+        )
+    elif driver_id is not None:
+        filters.append(Order.driver_id == driver_id)
+
+    if archived:
+        filters.append(Order.archived_at.is_not(None))
+    else:
+        filters.append(Order.archived_at.is_(None))
+
+    if q and q.strip():
+        clean_q = q.strip()
+        term = f"%{clean_q}%"
+        search_clauses = [
+            Order.number.ilike(term),
+            Order.customer_name.ilike(term),
+            Order.customer_phone.ilike(term),
+        ]
+        if not re.search(r"[A-Za-z]", clean_q):
+            digits_only = re.sub(r"\D", "", clean_q)
+            if len(digits_only) >= 4 and digits_only != clean_q:
+                search_clauses.append(
+                    Order.customer_phone.ilike(f"%{digits_only}%")
+                )
+        filters.append(or_(*search_clauses))
+
+    if status is not None:
+        filters.append(Order.status == status)
+
+    if category is not None:
+        filters.append(Order.category == category)
+
+    if from_date is not None:
+        start_dt = datetime.combine(from_date, time.min, tzinfo=timezone.utc)
+        filters.append(Order.created_at >= start_dt)
+
+    if to_date is not None:
+        end_dt = datetime.combine(to_date, time.max, tzinfo=timezone.utc)
+        filters.append(Order.created_at <= end_dt)
+
+    count_stmt = select(func.count(Order.id))
+    if filters:
+        count_stmt = count_stmt.where(*filters)
+    total = await db.scalar(count_stmt) or 0
     pages = max(1, math.ceil(total / page_size))
 
-    rows = (
-        await db.execute(
-            select(Order)
-            .order_by(Order.created_at.desc(), Order.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
+    sort_col = ORDER_SORT_COLUMNS[sort_by]
+    primary_sort = sort_col.asc() if sort_order == "asc" else sort_col.desc()
+    tie_breaker = Order.id.asc() if sort_order == "asc" else Order.id.desc()
+
+    driver_user_alias = aliased(User)
+    archiver_user_alias = aliased(User)
+
+    rows_stmt = (
+        select(
+            Order,
+            driver_user_alias.full_name.label("driver_full_name"),
+            driver_user_alias.email.label("driver_email"),
+            Driver.vehicle_type.label("driver_vehicle_type"),
+            Driver.vehicle_no.label("driver_vehicle_no"),
+            archiver_user_alias.full_name.label("archived_by_full_name"),
+            archiver_user_alias.email.label("archived_by_email"),
         )
-    ).scalars().all()
+        .outerjoin(Driver, Order.driver_id == Driver.id)
+        .outerjoin(driver_user_alias, Driver.user_id == driver_user_alias.id)
+        .outerjoin(
+            archiver_user_alias,
+            Order.archived_by_id == archiver_user_alias.id,
+        )
+    )
+    if filters:
+        rows_stmt = rows_stmt.where(*filters)
+
+    rows_stmt = (
+        rows_stmt.order_by(primary_sort, tie_breaker)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+
+    result = await db.execute(rows_stmt)
+    items = [
+        _serialize_order_row(
+            order_row,
+            driver_full_name=driver_full_name,
+            driver_email=driver_email,
+            driver_vehicle_type=driver_vehicle_type,
+            driver_vehicle_no=driver_vehicle_no,
+            archived_by_full_name=archived_by_full_name,
+            archived_by_email=archived_by_email,
+        )
+        for (
+            order_row,
+            driver_full_name,
+            driver_email,
+            driver_vehicle_type,
+            driver_vehicle_no,
+            archived_by_full_name,
+            archived_by_email,
+        ) in result.all()
+    ]
 
     return OrderListResponse(
-        items=[OrderResponse.model_validate(row) for row in rows],
+        items=items,
         total=total,
         page=page,
         page_size=page_size,
         pages=pages,
     )
+
+
+async def list_driver_options(
+    db: AsyncSession,
+    *,
+    only_assignable: bool = False,
+    include_inactive: bool = False,
+) -> DriverOptionsResponse:
+    active_orders_subq = (
+        select(Order.driver_id)
+        .where(
+            Order.driver_id.is_not(None),
+            Order.status.in_([OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT]),
+        )
+        .group_by(Order.driver_id)
+        .subquery()
+    )
+
+    stmt = (
+        select(
+            Driver,
+            User.full_name.label("user_full_name"),
+            User.email.label("user_email"),
+            User.is_active.label("user_is_active"),
+            active_orders_subq.c.driver_id.is_not(None).label("has_active_order"),
+        )
+        .join(User, Driver.user_id == User.id)
+        .outerjoin(active_orders_subq, Driver.id == active_orders_subq.c.driver_id)
+        .order_by(func.coalesce(User.full_name, User.email).asc())
+    )
+
+    if only_assignable:
+        stmt = stmt.where(
+            User.is_active.is_(True),
+            Driver.is_verified.is_(True),
+            Driver.status == DriverStatus.AVAILABLE,
+            active_orders_subq.c.driver_id.is_(None),
+        )
+    elif not include_inactive:
+        stmt = stmt.where(User.is_active.is_(True))
+
+    rows = (await db.execute(stmt)).all()
+    return DriverOptionsResponse(
+        items=[
+            DriverOptionItem(
+                id=driver.id,
+                user_id=driver.user_id,
+                full_name=user_full_name,
+                email=user_email,
+                is_active=bool(user_is_active),
+                licence_no=driver.licence_no,
+                vehicle_type=driver.vehicle_type,
+                vehicle_no=driver.vehicle_no,
+                status=driver.status,
+                is_verified=driver.is_verified,
+                has_active_order=bool(has_active),
+            )
+            for driver, user_full_name, user_email, user_is_active, has_active in rows
+        ]
+    )
+
+
+def _round_money(value: Decimal) -> Decimal:
+    return value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+
+def _store_proof_file(
+    *,
+    order_id: uuid.UUID,
+    proof_bytes: bytes | None,
+    proof_filename: str | None,
+    proof_content_type: str | None,
+) -> Path:
+    if not proof_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail="Delivery proof photo or signature file is required.",
+        )
+
+    if len(proof_bytes) > MAX_PROOF_FILE_BYTES:
+        raise HTTPException(
+            status_code=422,
+            detail="Proof file size cannot exceed 5 MB.",
+        )
+
+    ext = Path(proof_filename or "").suffix.lower()
+    clean_ct = (proof_content_type or "").split(";")[0].strip().lower()
+
+    if ext not in ALLOWED_PROOF_EXTENSIONS:
+        if clean_ct == "image/png":
+            ext = ".png"
+        elif clean_ct == "image/jpeg":
+            ext = ".jpg"
+        elif clean_ct == "image/webp":
+            ext = ".webp"
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Proof file must be a PNG, JPG, or WEBP image.",
+            )
+
+    if clean_ct and clean_ct not in ALLOWED_PROOF_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Proof file must have an image/png, image/jpeg, "
+                "or image/webp content type."
+            ),
+        )
+
+    upload_dir = Path(settings.PROOF_UPLOAD_DIR)
+    if not upload_dir.is_absolute():
+        upload_dir = Path(__file__).resolve().parents[2] / upload_dir
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    target_name = f"{order_id}_{uuid.uuid4().hex}{ext}"
+    target_path = upload_dir / target_name
+    target_path.write_bytes(proof_bytes)
+    return target_path
+
+
+async def transition_order_status(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    payload: OrderStatusUpdateRequest,
+    actor: User | None = None,
+    is_system: bool = False,
+    proof_bytes: bytes | None = None,
+    proof_filename: str | None = None,
+    proof_content_type: str | None = None,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+) -> OrderStatusTransitionResponse:
+    if not is_system and actor is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+
+    written_proof_path: Path | None = None
+    invoice_number: str | None = None
+    proof_id: uuid.UUID | None = None
+    driver_full_name: str | None = None
+    driver_email: str | None = None
+    driver_vehicle_type = None
+    driver_vehicle_no: str | None = None
+
+    try:
+        order = await db.scalar(
+            select(Order).where(Order.id == order_id).with_for_update()
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found.")
+
+        if order.archived_at is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Archived orders cannot change status.",
+            )
+
+        if (
+            payload.expected_version is not None
+            and order.version != payload.expected_version
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Order was modified by another request. Refresh and try again.",
+            )
+
+        if not is_system and actor is not None and actor.role == UserRole.DRIVER:
+            actor_driver_id = await db.scalar(
+                select(Driver.id).where(Driver.user_id == actor.id).limit(1)
+            )
+            if actor_driver_id is None or order.driver_id != actor_driver_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You do not have permission to access or modify this order.",
+                )
+
+        old_status = order.status
+        new_status = payload.status
+        transition_rule = ALLOWED_STATUS_TRANSITIONS.get((old_status, new_status))
+
+        if transition_rule is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot transition order from '{old_status.value}' "
+                    f"to '{new_status.value}'."
+                ),
+            )
+
+        if is_system:
+            if not transition_rule["allow_system"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="System actor is not permitted for this transition.",
+                )
+        elif actor is not None and actor.role not in transition_rule["roles"]:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to perform this status transition.",
+            )
+
+        now_utc = datetime.now(timezone.utc)
+        old_snapshot = {
+            "status": old_status.value,
+            "driver_id": str(order.driver_id) if order.driver_id else None,
+            "retry_count": order.retry_count,
+            "failure_reason": order.failure_reason,
+        }
+
+        event_reason = payload.reason
+
+        if (old_status, new_status) == (OrderStatus.PENDING, OrderStatus.ASSIGNED):
+            if payload.driver_id is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="driver_id is required when assigning an order.",
+                )
+
+            driver = await db.scalar(
+                select(Driver)
+                .where(Driver.id == payload.driver_id)
+                .with_for_update()
+            )
+            if driver is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Selected driver not found.",
+                )
+
+            driver_user = await db.scalar(
+                select(User).where(User.id == driver.user_id)
+            )
+            if driver_user is None or not driver_user.is_active:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Selected driver account is inactive.",
+                )
+            if not driver.is_verified:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Selected driver is not verified.",
+                )
+            if driver.status != DriverStatus.AVAILABLE:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Selected driver is currently {driver.status.value}.",
+                )
+
+            active_order_id = await db.scalar(
+                select(Order.id)
+                .where(
+                    Order.driver_id == driver.id,
+                    Order.status.in_(
+                        [OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT]
+                    ),
+                    Order.id != order.id,
+                )
+                .limit(1)
+            )
+            if active_order_id is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Selected driver already has an active order.",
+                )
+
+            order.status = OrderStatus.ASSIGNED
+            order.driver_id = driver.id
+            order.assigned_at = now_utc
+            driver.status = DriverStatus.BUSY
+
+            driver_full_name = driver_user.full_name
+            driver_email = driver_user.email
+            driver_vehicle_type = driver.vehicle_type
+            driver_vehicle_no = driver.vehicle_no
+            driver_label = driver_user.full_name or driver_user.email
+            event_reason = (
+                payload.reason
+                or f"Assigned to driver {driver_label} ({driver.vehicle_no})."
+            )
+
+        elif (old_status, new_status) == (OrderStatus.ASSIGNED, OrderStatus.PENDING):
+            if not payload.reason:
+                raise HTTPException(
+                    status_code=422,
+                    detail="A reason is required to unassign an order.",
+                )
+            if order.driver_id is not None:
+                driver = await db.scalar(
+                    select(Driver)
+                    .where(Driver.id == order.driver_id)
+                    .with_for_update()
+                )
+                if driver is not None:
+                    driver.status = DriverStatus.AVAILABLE
+            order.status = OrderStatus.PENDING
+            order.driver_id = None
+            order.assigned_at = None
+
+        elif (old_status, new_status) == (
+            OrderStatus.ASSIGNED,
+            OrderStatus.IN_TRANSIT,
+        ):
+            order.status = OrderStatus.IN_TRANSIT
+            order.picked_up_at = now_utc
+            event_reason = payload.reason or "Order picked up and in transit."
+
+        elif (old_status, new_status) == (
+            OrderStatus.IN_TRANSIT,
+            OrderStatus.DELIVERED,
+        ):
+            receiver = (payload.receiver_name or "").strip()
+            if len(receiver) < 2 or len(receiver) > 120:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Receiver name must be between 2 and 120 characters.",
+                )
+            if payload.proof_type is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Proof type ('photo' or 'signature') is required.",
+                )
+
+            if (payload.lat is None) != (payload.lng is None):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Both delivery latitude and longitude "
+                        "must be provided together."
+                    ),
+                )
+            if payload.lat is not None and payload.lng is not None:
+                try:
+                    validate_coordinates(payload.lat, payload.lng, label="delivery")
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            existing_proof = await db.scalar(
+                select(Proof.id).where(Proof.order_id == order.id).limit(1)
+            )
+            existing_invoice = await db.scalar(
+                select(Invoice.id).where(Invoice.order_id == order.id).limit(1)
+            )
+            if existing_proof is not None or existing_invoice is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Delivery proof or invoice already exists for this order.",
+                )
+
+            written_proof_path = _store_proof_file(
+                order_id=order.id,
+                proof_bytes=proof_bytes,
+                proof_filename=proof_filename,
+                proof_content_type=proof_content_type,
+            )
+
+            proof = Proof(
+                order_id=order.id,
+                receiver_name=receiver,
+                file_path=str(written_proof_path),
+                proof_type=payload.proof_type,
+                lat=payload.lat,
+                lng=payload.lng,
+                delivered_at=now_utc,
+            )
+            db.add(proof)
+            await db.flush()
+            proof_id = proof.id
+
+            settings_row = await get_settings(db)
+            invoice_number = await generate_invoice_number(
+                db,
+                time_zone=settings_row.time_zone,
+            )
+            subtotal = _round_money(Decimal(order.total))
+            tax_rate = Decimal(settings_row.tax_rate).quantize(
+                TAX_RATE_QUANT, rounding=ROUND_HALF_UP
+            )
+            tax = _round_money(subtotal * tax_rate)
+            final_total = _round_money(subtotal + tax)
+
+            invoice = Invoice(
+                number=invoice_number,
+                order_id=order.id,
+                subtotal=subtotal,
+                tax_rate=tax_rate,
+                tax=tax,
+                total=final_total,
+            )
+            db.add(invoice)
+
+            if order.driver_id is not None:
+                driver = await db.scalar(
+                    select(Driver)
+                    .where(Driver.id == order.driver_id)
+                    .with_for_update()
+                )
+                if driver is not None:
+                    driver.status = DriverStatus.AVAILABLE
+
+            order.status = OrderStatus.DELIVERED
+            order.delivered_at = now_utc
+            event_reason = payload.reason or f"Delivered to {receiver}."
+
+        elif (old_status, new_status) == (
+            OrderStatus.IN_TRANSIT,
+            OrderStatus.FAILED,
+        ):
+            if not payload.reason:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Failure reason is required.",
+                )
+            if order.driver_id is not None:
+                driver = await db.scalar(
+                    select(Driver)
+                    .where(Driver.id == order.driver_id)
+                    .with_for_update()
+                )
+                if driver is not None:
+                    driver.status = DriverStatus.AVAILABLE
+            order.status = OrderStatus.FAILED
+            order.failure_reason = payload.reason
+
+        elif (old_status, new_status) == (
+            OrderStatus.FAILED,
+            OrderStatus.PENDING,
+        ):
+            if order.retry_count >= MAX_RETRY_COUNT:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Maximum retry limit ({MAX_RETRY_COUNT}) reached "
+                        "for this order."
+                    ),
+                )
+            order.retry_count += 1
+            order.status = OrderStatus.PENDING
+            order.driver_id = None
+            order.assigned_at = None
+            order.picked_up_at = None
+            event_reason = (
+                payload.reason
+                or f"Order queued for retry #{order.retry_count}."
+            )
+
+        elif (old_status, new_status) == (
+            OrderStatus.PENDING,
+            OrderStatus.CANCELLED,
+        ):
+            if not payload.reason:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cancellation reason is required.",
+                )
+            order.status = OrderStatus.CANCELLED
+
+        elif (old_status, new_status) == (
+            OrderStatus.ASSIGNED,
+            OrderStatus.CANCELLED,
+        ):
+            if not payload.reason:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cancellation reason is required.",
+                )
+            if order.driver_id is not None:
+                driver = await db.scalar(
+                    select(Driver)
+                    .where(Driver.id == order.driver_id)
+                    .with_for_update()
+                )
+                if driver is not None:
+                    driver.status = DriverStatus.AVAILABLE
+            order.status = OrderStatus.CANCELLED
+
+        order.version += 1
+
+        event = OrderEvent(
+            order_id=order.id,
+            old_status=old_status,
+            new_status=new_status,
+            user_id=actor.id if actor is not None else None,
+            reason=event_reason,
+            event_at=now_utc,
+        )
+        db.add(event)
+        await db.flush()
+
+        new_snapshot = {
+            "status": order.status.value,
+            "driver_id": str(order.driver_id) if order.driver_id else None,
+            "retry_count": order.retry_count,
+            "failure_reason": order.failure_reason,
+        }
+        await record_audit_log(
+            db,
+            actor=actor,
+            actor_role="system" if is_system and actor is None else None,
+            module="Orders",
+            action="STATUS_CHANGE",
+            entity_type="order",
+            entity_id=order.id,
+            description=(
+                f"Order {order.number} status changed from "
+                f"{old_status.value} to {new_status.value}."
+            ),
+            old_values=old_snapshot,
+            new_values=new_snapshot,
+            ip_address=ip_address,
+            request_id=request_id,
+        )
+
+        if order.driver_id is not None and driver_email is None:
+            drv_row = (
+                await db.execute(
+                    select(
+                        User.full_name,
+                        User.email,
+                        Driver.vehicle_type,
+                        Driver.vehicle_no,
+                    )
+                    .join(User, Driver.user_id == User.id)
+                    .where(Driver.id == order.driver_id)
+                )
+            ).one_or_none()
+            if drv_row is not None:
+                (
+                    driver_full_name,
+                    driver_email,
+                    driver_vehicle_type,
+                    driver_vehicle_no,
+                ) = drv_row
+
+        await db.commit()
+        await db.refresh(order)
+
+    except HTTPException:
+        await db.rollback()
+        if written_proof_path is not None:
+            written_proof_path.unlink(missing_ok=True)
+        raise
+    except IntegrityError as exc:
+        await db.rollback()
+        if written_proof_path is not None:
+            written_proof_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=409,
+            detail="Order status update conflicted with an existing record.",
+        ) from exc
+    except Exception:
+        await db.rollback()
+        if written_proof_path is not None:
+            written_proof_path.unlink(missing_ok=True)
+        raise
+
+    base = _serialize_order_row(
+        order,
+        driver_full_name=driver_full_name,
+        driver_email=driver_email,
+        driver_vehicle_type=driver_vehicle_type,
+        driver_vehicle_no=driver_vehicle_no,
+    )
+    return OrderStatusTransitionResponse(
+        **base.model_dump(),
+        invoice_number=invoice_number,
+        proof_id=proof_id,
+        event_id=event.id,
+    )
+
+
+async def list_order_events(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    actor: User,
+) -> OrderEventsResponse:
+    order = await db.scalar(select(Order).where(Order.id == order_id))
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    if actor.role == UserRole.DRIVER:
+        actor_driver_id = await db.scalar(
+            select(Driver.id).where(Driver.user_id == actor.id).limit(1)
+        )
+        if actor_driver_id is None or order.driver_id != actor_driver_id:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to view this order's history.",
+            )
+    elif actor.role not in (UserRole.ADMIN, UserRole.DISPATCHER):
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to view order history.",
+        )
+
+    rows = (
+        await db.execute(
+            select(
+                OrderEvent,
+                User.full_name.label("actor_full_name"),
+                User.email.label("actor_email"),
+                User.role.label("actor_role"),
+            )
+            .outerjoin(User, OrderEvent.user_id == User.id)
+            .where(OrderEvent.order_id == order.id)
+            .order_by(
+                OrderEvent.event_at.asc(),
+                OrderEvent.created_at.asc(),
+                OrderEvent.id.asc(),
+            )
+        )
+    ).all()
+
+    return OrderEventsResponse(
+        order_id=order.id,
+        order_number=order.number,
+        current_status=order.status,
+        items=[
+            OrderEventItem(
+                id=ev.id,
+                order_id=ev.order_id,
+                old_status=ev.old_status,
+                new_status=ev.new_status,
+                user_id=ev.user_id,
+                actor_full_name=actor_full_name,
+                actor_email=actor_email,
+                actor_role=(
+                    actor_role.value if actor_role is not None else None
+                ),
+                reason=ev.reason,
+                event_at=ev.event_at,
+                created_at=ev.created_at,
+            )
+            for ev, actor_full_name, actor_email, actor_role in rows
+        ],
+    )
+
+
+async def update_order(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    payload: OrderUpdate,
+    actor: User,
+    distance_service: DistanceService | None = None,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+) -> OrderResponse:
+    """Update a Pending order with optimistic concurrency & server-side pricing."""
+    try:
+        order = await db.scalar(
+            select(Order).where(Order.id == order_id).with_for_update()
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found.")
+
+        if order.archived_at is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Archived orders cannot be edited.",
+            )
+
+        if order.status != OrderStatus.PENDING:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Only pending orders can be edited "
+                    f"(current status: {order.status.value})."
+                ),
+            )
+
+        expected_ver = payload.expected_version or payload.version
+        if expected_ver is not None and order.version != expected_ver:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Order was modified by another request. "
+                    "Refresh and try again."
+                ),
+            )
+
+        settings_row = await get_settings(db)
+        fields_set = payload.model_fields_set
+
+        old_snapshot = {
+            "customer_name": order.customer_name,
+            "customer_phone": order.customer_phone,
+            "customer_email": order.customer_email,
+            "pickup_address": order.pickup_address,
+            "pickup_lat": str(order.pickup_lat),
+            "pickup_lng": str(order.pickup_lng),
+            "drop_address": order.drop_address,
+            "drop_lat": str(order.drop_lat),
+            "drop_lng": str(order.drop_lng),
+            "category": order.category.value,
+            "description": order.description,
+            "weight_kg": str(order.weight_kg),
+            "instructions": order.instructions,
+            "distance_km": str(order.distance_km),
+            "total": str(order.total),
+        }
+
+        if "customer_name" in fields_set and payload.customer_name is not None:
+            order.customer_name = payload.customer_name
+
+        if "customer_phone" in fields_set and payload.customer_phone is not None:
+            try:
+                normalized_phone = normalize_phone_number(
+                    payload.customer_phone,
+                    default_country_code=settings_row.country_code,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if not normalized_phone:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Customer phone number is required.",
+                )
+            order.customer_phone = normalized_phone
+
+        if "customer_email" in fields_set:
+            order.customer_email = payload.customer_email
+
+        if "pickup_address" in fields_set and payload.pickup_address is not None:
+            order.pickup_address = payload.pickup_address
+
+        if "drop_address" in fields_set and payload.drop_address is not None:
+            order.drop_address = payload.drop_address
+
+        if "category" in fields_set and payload.category is not None:
+            order.category = payload.category
+
+        if "description" in fields_set and payload.description is not None:
+            order.description = payload.description
+
+        if "instructions" in fields_set:
+            order.instructions = payload.instructions
+
+        coords_changed = False
+        new_pickup_lat = order.pickup_lat
+        new_pickup_lng = order.pickup_lng
+        new_drop_lat = order.drop_lat
+        new_drop_lng = order.drop_lng
+
+        if payload.pickup_lat is not None and payload.pickup_lng is not None:
+            if (
+                payload.pickup_lat != order.pickup_lat
+                or payload.pickup_lng != order.pickup_lng
+            ):
+                coords_changed = True
+                new_pickup_lat = payload.pickup_lat
+                new_pickup_lng = payload.pickup_lng
+
+        if payload.drop_lat is not None and payload.drop_lng is not None:
+            if (
+                payload.drop_lat != order.drop_lat
+                or payload.drop_lng != order.drop_lng
+            ):
+                coords_changed = True
+                new_drop_lat = payload.drop_lat
+                new_drop_lng = payload.drop_lng
+
+        weight_changed = (
+            payload.weight_kg is not None
+            and payload.weight_kg != order.weight_kg
+        )
+        effective_weight = (
+            payload.weight_kg
+            if payload.weight_kg is not None
+            else order.weight_kg
+        )
+
+        effective_distance_km = order.distance_km
+        if coords_changed:
+            svc = distance_service or build_distance_service()
+            dist_result = await svc.calculate_distance(
+                new_pickup_lat,
+                new_pickup_lng,
+                new_drop_lat,
+                new_drop_lng,
+            )
+            effective_distance_km = dist_result.distance_km
+            order.pickup_lat = new_pickup_lat
+            order.pickup_lng = new_pickup_lng
+            order.drop_lat = new_drop_lat
+            order.drop_lng = new_drop_lng
+
+        pricing = None
+        if coords_changed or weight_changed:
+            pricing = calculate_order_pricing(
+                distance_km=effective_distance_km,
+                weight_kg=effective_weight,
+                settings_row=settings_row,
+            )
+            order.weight_kg = pricing.weight_kg
+            order.distance_km = pricing.distance_km
+            order.base_amount = pricing.base_amount
+            order.distance_amount = pricing.distance_amount
+            order.weight_amount = pricing.weight_amount
+            order.total = pricing.subtotal
+
+        new_snapshot = {
+            "customer_name": order.customer_name,
+            "customer_phone": order.customer_phone,
+            "customer_email": order.customer_email,
+            "pickup_address": order.pickup_address,
+            "pickup_lat": str(order.pickup_lat),
+            "pickup_lng": str(order.pickup_lng),
+            "drop_address": order.drop_address,
+            "drop_lat": str(order.drop_lat),
+            "drop_lng": str(order.drop_lng),
+            "category": order.category.value,
+            "description": order.description,
+            "weight_kg": str(order.weight_kg),
+            "instructions": order.instructions,
+            "distance_km": str(order.distance_km),
+            "total": str(order.total),
+        }
+
+        if new_snapshot != old_snapshot:
+            order.version += 1
+            await record_audit_log(
+                db,
+                actor=actor,
+                module="Orders",
+                action="UPDATE",
+                entity_type="order",
+                entity_id=order.id,
+                description=f"Edited pending order {order.number}.",
+                old_values=old_snapshot,
+                new_values=new_snapshot,
+                ip_address=ip_address,
+                request_id=request_id,
+            )
+
+        await db.commit()
+        await db.refresh(order)
+
+    except HTTPException:
+        await db.rollback()
+        raise
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Order update conflicted with an existing record.",
+        ) from exc
+    except Exception:
+        await db.rollback()
+        raise
+
+    if pricing is None:
+        pricing = calculate_order_pricing(
+            distance_km=order.distance_km,
+            weight_kg=order.weight_kg,
+            settings_row=settings_row,
+        )
+
+    return _serialize_order_row(order).model_copy(
+        update={
+            "tax_rate": pricing.tax_rate,
+            "tax": pricing.tax,
+            "final_total": pricing.final_total,
+        }
+    )
+
+
+async def archive_order(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    payload: OrderArchiveRequest | None = None,
+    actor: User,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+) -> OrderResponse:
+    """Soft-archive a single Cancelled order without deleting any history."""
+    try:
+        order = await db.scalar(
+            select(Order).where(Order.id == order_id).with_for_update()
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found.")
+
+        if order.archived_at is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Order is already archived.",
+            )
+
+        if order.status != OrderStatus.CANCELLED:
+            raise HTTPException(
+                status_code=409,
+                detail="Only cancelled orders can be archived.",
+            )
+
+        now_utc = datetime.now(timezone.utc)
+        reason = payload.archive_reason if payload is not None else None
+
+        order.archived_at = now_utc
+        order.archived_by_id = actor.id
+        order.archive_reason = reason
+        order.version += 1
+
+        await record_audit_log(
+            db,
+            actor=actor,
+            module="Orders",
+            action="ARCHIVE",
+            entity_type="order",
+            entity_id=order.id,
+            description=f"Archived cancelled order {order.number}.",
+            old_values={"archived_at": None, "archived_by_id": None},
+            new_values={
+                "archived_at": now_utc.isoformat(),
+                "archived_by_id": str(actor.id),
+                "archive_reason": reason,
+            },
+            ip_address=ip_address,
+            request_id=request_id,
+        )
+
+        await db.commit()
+        await db.refresh(order)
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    return _serialize_order_row(
+        order,
+        archived_by_full_name=actor.full_name,
+        archived_by_email=actor.email,
+    )
+
+
+async def bulk_archive_orders(
+    db: AsyncSession,
+    *,
+    payload: OrderBulkArchiveRequest,
+    actor: User,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+) -> OrderBulkArchiveResponse:
+    """All-or-nothing transactional bulk archive for up to 100 Cancelled orders."""
+    try:
+        rows = (
+            await db.execute(
+                select(Order)
+                .where(Order.id.in_(payload.order_ids))
+                .order_by(Order.id.asc())
+                .with_for_update()
+            )
+        ).scalars().all()
+
+        if len(rows) != len(payload.order_ids):
+            raise HTTPException(
+                status_code=404,
+                detail="One or more selected orders were not found.",
+            )
+
+        for order in rows:
+            if order.archived_at is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Order {order.number} is already archived. "
+                        "No orders were archived."
+                    ),
+                )
+            if order.status != OrderStatus.CANCELLED:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Order {order.number} has status '{order.status.value}'. "
+                        "Only cancelled orders can be archived."
+                    ),
+                )
+
+        now_utc = datetime.now(timezone.utc)
+        reason = payload.archive_reason
+        orders_by_id = {order.id: order for order in rows}
+        ordered_rows = [orders_by_id[oid] for oid in payload.order_ids]
+
+        for order in ordered_rows:
+            order.archived_at = now_utc
+            order.archived_by_id = actor.id
+            order.archive_reason = reason
+            order.version += 1
+
+            await record_audit_log(
+                db,
+                actor=actor,
+                module="Orders",
+                action="ARCHIVE",
+                entity_type="order",
+                entity_id=order.id,
+                description=f"Bulk archived cancelled order {order.number}.",
+                old_values={"archived_at": None, "archived_by_id": None},
+                new_values={
+                    "archived_at": now_utc.isoformat(),
+                    "archived_by_id": str(actor.id),
+                    "archive_reason": reason,
+                    "bulk": True,
+                },
+                ip_address=ip_address,
+                request_id=request_id,
+            )
+
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    return OrderBulkArchiveResponse(
+        archived_count=len(ordered_rows),
+        archived_order_ids=[order.id for order in ordered_rows],
+        archived_at=now_utc,
+    )
+
+
+async def restore_order(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    actor: User,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+) -> OrderResponse:
+    """Restore an archived order to active listing while keeping Cancelled status."""
+    try:
+        order = await db.scalar(
+            select(Order).where(Order.id == order_id).with_for_update()
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found.")
+
+        if order.archived_at is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Order is not archived.",
+            )
+
+        old_snapshot = {
+            "archived_at": order.archived_at.isoformat(),
+            "archived_by_id": (
+                str(order.archived_by_id) if order.archived_by_id else None
+            ),
+            "archive_reason": order.archive_reason,
+        }
+
+        order.archived_at = None
+        order.archived_by_id = None
+        order.archive_reason = None
+        order.version += 1
+
+        await record_audit_log(
+            db,
+            actor=actor,
+            module="Orders",
+            action="RESTORE",
+            entity_type="order",
+            entity_id=order.id,
+            description=(
+                f"Restored archived order {order.number} to active listing "
+                f"(status remains {order.status.value})."
+            ),
+            old_values=old_snapshot,
+            new_values={
+                "archived_at": None,
+                "archived_by_id": None,
+                "archive_reason": None,
+                "status": order.status.value,
+            },
+            ip_address=ip_address,
+            request_id=request_id,
+        )
+
+        await db.commit()
+        await db.refresh(order)
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+    return _serialize_order_row(order)
 
 
 COUNTRY_CALLING_TO_REGION_MAP: dict[str, list[str]] = {

@@ -13,7 +13,13 @@ from pydantic import (
     model_validator,
 )
 
-from app.models.enums import OrderCategory, OrderStatus
+from app.models.enums import (
+    DriverStatus,
+    OrderCategory,
+    OrderStatus,
+    ProofType,
+    VehicleType,
+)
 from app.providers.distance_provider import validate_coordinates
 
 
@@ -49,6 +55,9 @@ class OrderQuoteResponse(BaseModel):
     fallback_used: bool
     duration_seconds: int | None = None
     route_geometry: list[list[float]] | None = None
+    routing_mode: str | None = None
+    traffic_model: str | None = None
+    travel_time_label: str | None = None
     currency_code: str
     base_amount: Decimal
     rate_per_km: Decimal
@@ -118,6 +127,114 @@ class OrderCreate(CoordinatePairMixin):
         return value
 
 
+class OrderUpdate(BaseModel):
+    customer_name: str | None = Field(default=None, min_length=2, max_length=120)
+    customer_phone: str | None = Field(default=None, min_length=4, max_length=25)
+    customer_email: str | None = Field(default=None, max_length=255)
+    pickup_address: str | None = Field(default=None, min_length=3, max_length=500)
+    pickup_lat: Decimal | None = None
+    pickup_lng: Decimal | None = None
+    drop_address: str | None = Field(default=None, min_length=3, max_length=500)
+    drop_lat: Decimal | None = None
+    drop_lng: Decimal | None = None
+    category: OrderCategory | None = None
+    description: str | None = Field(default=None, min_length=2, max_length=1000)
+    weight_kg: Decimal | None = Field(
+        default=None, ge=Decimal("0.1"), le=Decimal("1000")
+    )
+    instructions: str | None = Field(default=None, max_length=1000)
+    expected_version: int | None = Field(default=None, ge=1)
+    version: int | None = Field(default=None, ge=1)
+
+    @field_validator(
+        "customer_name",
+        "customer_phone",
+        "pickup_address",
+        "drop_address",
+        "description",
+        mode="before",
+    )
+    @classmethod
+    def strip_if_provided(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("customer_email", mode="before")
+    @classmethod
+    def normalize_optional_email(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if not cleaned:
+                return None
+            try:
+                return validate_email(
+                    cleaned,
+                    check_deliverability=False,
+                    test_environment=True,
+                ).normalized.lower()
+            except EmailNotValidError as exc:
+                raise ValueError(
+                    f"value is not a valid email address: {exc}"
+                ) from exc
+        raise ValueError("Customer email must be a string.")
+
+    @field_validator("instructions", mode="before")
+    @classmethod
+    def normalize_optional_instructions(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+    @model_validator(mode="after")
+    def validate_coordinate_pairs_and_non_null_fields(self):
+        for required_if_sent in (
+            "customer_name",
+            "customer_phone",
+            "pickup_address",
+            "drop_address",
+            "category",
+            "description",
+            "weight_kg",
+        ):
+            if (
+                required_if_sent in self.model_fields_set
+                and getattr(self, required_if_sent) is None
+            ):
+                raise ValueError(f"{required_if_sent} cannot be null.")
+
+        if (self.pickup_lat is None) != (self.pickup_lng is None):
+            raise ValueError(
+                "Both pickup_lat and pickup_lng must be provided together."
+            )
+        if self.pickup_lat is not None and self.pickup_lng is not None:
+            self.pickup_lat, self.pickup_lng = validate_coordinates(
+                self.pickup_lat,
+                self.pickup_lng,
+                label="pickup",
+            )
+
+        if (self.drop_lat is None) != (self.drop_lng is None):
+            raise ValueError(
+                "Both drop_lat and drop_lng must be provided together."
+            )
+        if self.drop_lat is not None and self.drop_lng is not None:
+            self.drop_lat, self.drop_lng = validate_coordinates(
+                self.drop_lat,
+                self.drop_lng,
+                label="drop",
+            )
+
+        return self
+
+
 class OrderResponse(BaseModel):
     id: UUID
     number: str
@@ -145,12 +262,67 @@ class OrderResponse(BaseModel):
     final_total: Decimal | None = None
     status: OrderStatus
     driver_id: UUID | None
+    driver_full_name: str | None = None
+    driver_email: str | None = None
+    driver_vehicle_type: VehicleType | None = None
+    driver_vehicle_no: str | None = None
     retry_count: int
+    failure_reason: str | None = None
+    assigned_at: datetime | None = None
+    picked_up_at: datetime | None = None
+    delivered_at: datetime | None = None
     version: int
+    archived_at: datetime | None = None
+    archived_by_id: UUID | None = None
+    archived_by_full_name: str | None = None
+    archived_by_email: str | None = None
+    archive_reason: str | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class OrderArchiveRequest(BaseModel):
+    archive_reason: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("archive_reason", mode="before")
+    @classmethod
+    def strip_reason(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class OrderBulkArchiveRequest(BaseModel):
+    order_ids: list[UUID] = Field(min_length=1, max_length=100)
+    archive_reason: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("archive_reason", mode="before")
+    @classmethod
+    def strip_reason(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+    @field_validator("order_ids")
+    @classmethod
+    def reject_duplicate_ids(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("Duplicate order IDs are not allowed.")
+        return value
+
+
+class OrderBulkArchiveResponse(BaseModel):
+    archived_count: int
+    archived_order_ids: list[UUID]
+    archived_at: datetime
 
 
 class OrderListResponse(BaseModel):
@@ -159,6 +331,72 @@ class OrderListResponse(BaseModel):
     page: int
     page_size: int
     pages: int
+
+
+class DriverOptionItem(BaseModel):
+    id: UUID
+    user_id: UUID
+    full_name: str | None = None
+    email: str
+    is_active: bool = True
+    licence_no: str
+    vehicle_type: VehicleType
+    vehicle_no: str
+    status: DriverStatus
+    is_verified: bool
+    has_active_order: bool = False
+
+
+class DriverOptionsResponse(BaseModel):
+    items: list[DriverOptionItem]
+
+
+class OrderStatusUpdateRequest(BaseModel):
+    status: OrderStatus
+    reason: str | None = Field(default=None, max_length=1000)
+    driver_id: UUID | None = None
+    receiver_name: str | None = Field(default=None, max_length=120)
+    proof_type: ProofType | None = None
+    lat: Decimal | None = None
+    lng: Decimal | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+
+    @field_validator("reason", "receiver_name", mode="before")
+    @classmethod
+    def strip_optional_text(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class OrderStatusTransitionResponse(OrderResponse):
+    invoice_number: str | None = None
+    proof_id: UUID | None = None
+    event_id: UUID | None = None
+
+
+class OrderEventItem(BaseModel):
+    id: UUID
+    order_id: UUID
+    old_status: OrderStatus | None = None
+    new_status: OrderStatus
+    user_id: UUID | None = None
+    actor_full_name: str | None = None
+    actor_email: str | None = None
+    actor_role: str | None = None
+    reason: str | None = None
+    event_at: datetime
+    created_at: datetime
+
+
+class OrderEventsResponse(BaseModel):
+    order_id: UUID
+    order_number: str
+    current_status: OrderStatus
+    items: list[OrderEventItem]
 
 
 class CustomerLookupResponse(BaseModel):

@@ -61,6 +61,7 @@ class Order(TimestampMixin, Base):
         Index("ix_orders_driver_id", "driver_id"),
         Index("ix_orders_created_at", "created_at"),
         Index("ix_orders_category", "category"),
+        Index("ix_orders_archived_at", "archived_at"),
     )
 
     number: Mapped[str] = mapped_column(
@@ -217,4 +218,19 @@ class Order(TimestampMixin, Base):
         nullable=False,
         default=1,
         server_default=text("1"),
+    )
+
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    archived_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    archive_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
