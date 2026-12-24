@@ -9,3 +9,4 @@ faker
 pwdlib[argon2]
 email-validator
 PyJWT==2.15.1
+python-multipart

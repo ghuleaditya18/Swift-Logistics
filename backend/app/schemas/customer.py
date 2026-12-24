@@ -1,8 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.models.activity import ActivityType
+from app.models.complaint import ComplaintStatus, ComplaintUrgency
 from app.models.customer import CustomerPriority, CustomerSource, CustomerStatus
 
 
@@ -130,3 +133,131 @@ class CustomerListResponse(BaseModel):
     page: int
     page_size: int
     pages: int
+
+
+class CustomerAddressResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    address_line_1: str
+    address_line_2: str | None
+    city: str
+    state: str | None
+    postal_code: str | None
+    country: str
+    is_primary: bool
+
+
+class CustomerFollowUpResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    type: str
+    due_at: datetime
+    done_at: datetime | None
+    outcome: str | None
+    owner_id: UUID
+    owner_email: str | None = None
+
+
+class CustomerComplaintResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    number: str
+    order_number: str | None
+    category: str
+    description: str
+    urgency: ComplaintUrgency
+    status: ComplaintStatus
+    owner_id: UUID | None
+    owner_email: str | None = None
+    first_response_due: datetime
+    resolve_due: datetime
+    breached: bool
+    created_at: datetime
+
+
+class CustomerSampleOrderResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    customer_phone: str
+    number: str
+    amount: Decimal
+    status: str
+    date: date
+
+
+class ActivityCreateRequest(BaseModel):
+    type: ActivityType
+    title: str = Field(..., min_length=2, max_length=255)
+    details: str | None = Field(default=None, max_length=5000)
+    happened_at: datetime | None = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        stripped = value.strip()
+        if len(stripped) < 2 or len(stripped) > 255:
+            raise ValueError("Activity title must be between 2 and 255 characters")
+        return stripped
+
+    @field_validator("details")
+    @classmethod
+    def normalize_details(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+
+class ActivityNoteUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=255)
+    details: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if len(stripped) < 2 or len(stripped) > 255:
+            raise ValueError("Activity title must be between 2 and 255 characters")
+        return stripped
+
+    @field_validator("details")
+    @classmethod
+    def normalize_details(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+
+class ActivityResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    customer_id: UUID | None
+    user_id: UUID
+    user_email: str | None = None
+    user_role: str | None = None
+    type: ActivityType
+    title: str
+    details: str | None
+    happened_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ActivityListResponse(BaseModel):
+    items: list[ActivityResponse]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
+class CustomerProfileResponse(BaseModel):
+    customer: CustomerListItemResponse
+    addresses: list[CustomerAddressResponse]
+    follow_ups: list[CustomerFollowUpResponse]
+    complaints: list[CustomerComplaintResponse]
+    sample_orders: list[CustomerSampleOrderResponse]
+    total_sample_order_value: Decimal
+    activities: ActivityListResponse

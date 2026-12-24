@@ -1,5 +1,6 @@
 import math
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -8,18 +9,39 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.models.activity import Activity, ActivityType
+from app.models.complaint import Complaint
 from app.models.customer import Customer, CustomerPriority, CustomerStatus
-from app.models.customer_details import CustomerTag, Tag
+from app.models.customer_details import Address, CustomerTag, Tag
+from app.models.follow_up import FollowUp
+from app.models.sample_order import SampleOrder
 from app.models.system import Setting
 from app.models.user import User, UserRole
 from app.schemas.customer import (
+    ActivityCreateRequest,
+    ActivityListResponse,
+    ActivityNoteUpdateRequest,
+    ActivityResponse,
+    CustomerAddressResponse,
+    CustomerComplaintResponse,
     CustomerCreateRequest,
+    CustomerFollowUpResponse,
     CustomerListItemResponse,
     CustomerListResponse,
+    CustomerProfileResponse,
+    CustomerSampleOrderResponse,
     CustomerUpdateRequest,
 )
 from app.services.audit_service import record_audit_log
 from app.utils.phone import normalize_phone_number
+
+CONTACT_ACTIVITY_TYPES = {
+    ActivityType.CALL,
+    ActivityType.EMAIL,
+    ActivityType.MEETING,
+}
+CANCELLED_ORDER_STATUSES = {"cancelled", "canceled"}
+NOTE_EDIT_WINDOW = timedelta(hours=24)
 
 CONCURRENCY_CONFLICT_DETAIL = (
     "Customer record was modified by another user. Please refresh and try again."
@@ -470,3 +492,365 @@ async def update_customer(
 
     await db.refresh(customer)
     return customer
+
+
+async def list_customer_activities(
+    db: AsyncSession,
+    customer_id: UUID,
+    *,
+    activity_type: ActivityType | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> ActivityListResponse:
+    """List a customer's activities newest-first with pagination."""
+    await get_customer_by_id(db, customer_id)
+
+    filters = [Activity.customer_id == customer_id]
+    if activity_type is not None:
+        filters.append(Activity.type == activity_type)
+    where_clause = and_(*filters)
+
+    total = int(
+        await db.scalar(
+            select(func.count()).select_from(Activity).where(where_clause)
+        )
+        or 0
+    )
+    pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    offset = (page - 1) * page_size
+
+    rows = (
+        await db.execute(
+            select(Activity, User.email, User.role)
+            .outerjoin(User, Activity.user_id == User.id)
+            .where(where_clause)
+            .order_by(
+                Activity.happened_at.desc(),
+                Activity.created_at.desc(),
+                Activity.id.desc(),
+            )
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).all()
+
+    items = [
+        ActivityResponse(
+            id=activity.id,
+            customer_id=activity.customer_id,
+            user_id=activity.user_id,
+            user_email=user_email,
+            user_role=user_role.value if isinstance(user_role, UserRole) else user_role,
+            type=activity.type,
+            title=activity.title,
+            details=activity.details,
+            happened_at=activity.happened_at,
+            created_at=activity.created_at,
+            updated_at=activity.updated_at,
+        )
+        for activity, user_email, user_role in rows
+    ]
+
+    return ActivityListResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=pages,
+    )
+
+
+async def create_customer_activity(
+    db: AsyncSession,
+    customer_id: UUID,
+    payload: ActivityCreateRequest,
+    actor_user: User,
+) -> ActivityResponse:
+    """Create a customer activity and update last_contact_at for contact types."""
+    customer = await get_customer_by_id(db, customer_id)
+
+    now = datetime.now(timezone.utc)
+    happened_at = payload.happened_at or now
+    if happened_at.tzinfo is None:
+        happened_at = happened_at.replace(tzinfo=timezone.utc)
+
+    activity = Activity(
+        id=uuid4(),
+        customer_id=customer.id,
+        lead_id=None,
+        user_id=actor_user.id,
+        type=payload.type,
+        title=payload.title,
+        details=payload.details,
+        happened_at=happened_at,
+    )
+    db.add(activity)
+
+    # Only actual customer contact events update last_contact_at
+    if payload.type in CONTACT_ACTIVITY_TYPES:
+        if customer.last_contact_at is None or happened_at > customer.last_contact_at:
+            customer.last_contact_at = happened_at
+
+    await record_audit_log(
+        db,
+        user_id=actor_user.id,
+        action="activity.created",
+        entity_type="activity",
+        entity_id=activity.id,
+        old_values=None,
+        new_values={
+            "customer_id": customer.id,
+            "type": activity.type.value,
+            "title": activity.title,
+            "happened_at": happened_at,
+        },
+    )
+
+    await db.commit()
+    await db.refresh(activity)
+
+    return ActivityResponse(
+        id=activity.id,
+        customer_id=activity.customer_id,
+        user_id=activity.user_id,
+        user_email=actor_user.email,
+        user_role=actor_user.role.value,
+        type=activity.type,
+        title=activity.title,
+        details=activity.details,
+        happened_at=activity.happened_at,
+        created_at=activity.created_at,
+        updated_at=activity.updated_at,
+    )
+
+
+async def update_customer_note(
+    db: AsyncSession,
+    customer_id: UUID,
+    activity_id: UUID,
+    payload: ActivityNoteUpdateRequest,
+    actor_user: User,
+) -> ActivityResponse:
+    """Allow the author of a note activity to edit it within 24 hours."""
+    await get_customer_by_id(db, customer_id)
+
+    activity = await db.scalar(
+        select(Activity).where(
+            Activity.id == activity_id,
+            Activity.customer_id == customer_id,
+        )
+    )
+    if activity is None:
+        raise HTTPException(status_code=404, detail="Activity not found")
+
+    if activity.type != ActivityType.NOTE:
+        raise HTTPException(
+            status_code=400, detail="Only note activities can be edited"
+        )
+
+    if activity.user_id != actor_user.id:
+        raise HTTPException(
+            status_code=403, detail="Only the author can edit this note"
+        )
+
+    created_at = activity.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+
+    if datetime.now(timezone.utc) - created_at > NOTE_EDIT_WINDOW:
+        raise HTTPException(
+            status_code=403,
+            detail="Notes can only be edited within 24 hours of creation",
+        )
+
+    fields_set = payload.model_fields_set
+    old_changes: dict = {}
+    new_changes: dict = {}
+
+    if "title" in fields_set:
+        if payload.title is None:
+            raise HTTPException(status_code=422, detail="Title cannot be null")
+        if payload.title != activity.title:
+            old_changes["title"] = activity.title
+            new_changes["title"] = payload.title
+            activity.title = payload.title
+
+    if "details" in fields_set and payload.details != activity.details:
+        old_changes["details"] = activity.details
+        new_changes["details"] = payload.details
+        activity.details = payload.details
+
+    if old_changes or new_changes:
+        await record_audit_log(
+            db,
+            user_id=actor_user.id,
+            action="activity.updated",
+            entity_type="activity",
+            entity_id=activity.id,
+            old_values=old_changes,
+            new_values=new_changes,
+        )
+        await db.commit()
+        await db.refresh(activity)
+
+    return ActivityResponse(
+        id=activity.id,
+        customer_id=activity.customer_id,
+        user_id=activity.user_id,
+        user_email=actor_user.email,
+        user_role=actor_user.role.value,
+        type=activity.type,
+        title=activity.title,
+        details=activity.details,
+        happened_at=activity.happened_at,
+        created_at=activity.created_at,
+        updated_at=activity.updated_at,
+    )
+
+
+async def get_customer_profile(
+    db: AsyncSession, customer_id: UUID
+) -> CustomerProfileResponse:
+    """Return full customer profile: details, addresses, tags, follow-ups, etc."""
+    row = (
+        await db.execute(
+            select(Customer, User.email)
+            .outerjoin(User, Customer.owner_id == User.id)
+            .where(Customer.id == customer_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    customer, owner_email = row
+
+    tags = (
+        (
+            await db.execute(
+                select(Tag.name)
+                .join(CustomerTag, Tag.id == CustomerTag.tag_id)
+                .where(CustomerTag.customer_id == customer.id)
+                .order_by(Tag.name.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    addresses = (
+        (
+            await db.execute(
+                select(Address)
+                .where(Address.customer_id == customer.id)
+                .order_by(Address.is_primary.desc(), Address.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    follow_up_rows = (
+        await db.execute(
+            select(FollowUp, User.email)
+            .outerjoin(User, FollowUp.owner_id == User.id)
+            .where(FollowUp.customer_id == customer.id)
+            .order_by(FollowUp.due_at.asc(), FollowUp.created_at.desc())
+        )
+    ).all()
+
+    complaint_rows = (
+        await db.execute(
+            select(Complaint, User.email)
+            .outerjoin(User, Complaint.owner_id == User.id)
+            .where(Complaint.customer_id == customer.id)
+            .order_by(Complaint.created_at.desc())
+        )
+    ).all()
+
+    # SampleOrder links via customer_phone (existing schema design)
+    sample_orders = (
+        (
+            await db.execute(
+                select(SampleOrder)
+                .where(SampleOrder.customer_phone == customer.phone)
+                .order_by(SampleOrder.date.desc(), SampleOrder.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    total_sample_order_value = sum(
+        (
+            order.amount
+            for order in sample_orders
+            if (order.status or "").strip().lower() not in CANCELLED_ORDER_STATUSES
+        ),
+        Decimal("0.00"),
+    )
+
+    activities = await list_customer_activities(
+        db, customer.id, page=1, page_size=20
+    )
+
+    return CustomerProfileResponse(
+        customer=CustomerListItemResponse(
+            id=customer.id,
+            name=customer.name,
+            phone=customer.phone,
+            email=customer.email,
+            company=customer.company,
+            source=customer.source,
+            status=customer.status,
+            priority=customer.priority,
+            priority_override=customer.priority_override,
+            owner_id=customer.owner_id,
+            merged_into_id=customer.merged_into_id,
+            last_contact_at=customer.last_contact_at,
+            opted_out=customer.opted_out,
+            version=customer.version,
+            created_at=customer.created_at,
+            updated_at=customer.updated_at,
+            owner_email=owner_email,
+            tags=list(tags),
+        ),
+        addresses=[
+            CustomerAddressResponse.model_validate(addr) for addr in addresses
+        ],
+        follow_ups=[
+            CustomerFollowUpResponse(
+                id=fu.id,
+                type=fu.type,
+                due_at=fu.due_at,
+                done_at=fu.done_at,
+                outcome=fu.outcome,
+                owner_id=fu.owner_id,
+                owner_email=fu_owner_email,
+            )
+            for fu, fu_owner_email in follow_up_rows
+        ],
+        complaints=[
+            CustomerComplaintResponse(
+                id=comp.id,
+                number=comp.number,
+                order_number=comp.order_number,
+                category=comp.category,
+                description=comp.description,
+                urgency=comp.urgency,
+                status=comp.status,
+                owner_id=comp.owner_id,
+                owner_email=comp_owner_email,
+                first_response_due=comp.first_response_due,
+                resolve_due=comp.resolve_due,
+                breached=comp.breached,
+                created_at=comp.created_at,
+            )
+            for comp, comp_owner_email in complaint_rows
+        ],
+        sample_orders=[
+            CustomerSampleOrderResponse.model_validate(order)
+            for order in sample_orders
+        ],
+        total_sample_order_value=total_sample_order_value,
+        activities=activities,
+    )

@@ -5,9 +5,11 @@ import {
   ChevronRight,
   RotateCcw,
   Search,
+  Upload,
   Users,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Button,
   ErrorMessage,
@@ -17,9 +19,11 @@ import {
   StatusBadge,
   Table,
 } from '../components/ui'
+import { useAuth } from '../hooks/useAuth'
 import { useDebounce } from '../hooks/useDebounce'
 import { listCustomers } from '../services/customerService'
 import { extractApiError, formatDateTime } from '../utils/formatters'
+import { ROLES } from '../utils/permissions'
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
@@ -73,6 +77,10 @@ function formatLabel(value) {
 }
 
 export function CustomersPage() {
+  const { user: currentUser } = useAuth()
+  const canImport =
+    currentUser?.role === ROLES.ADMIN || currentUser?.role === ROLES.MANAGER
+
   const [customers, setCustomers] = useState([])
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -212,7 +220,12 @@ export function CustomersPage() {
       label: 'Customer',
       render: (row) => (
         <div className="flex flex-col">
-          <span className="font-medium text-navy-900">{row.name}</span>
+          <Link
+            to={`/customers/${row.id}`}
+            className="font-medium text-navy-900 hover:text-orange-600 hover:underline"
+          >
+            {row.name}
+          </Link>
           {row.company && (
             <span className="text-xs text-slate-500">{row.company}</span>
           )}
@@ -308,6 +321,14 @@ export function CustomersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canImport && (
+            <Link to="/customers/import">
+              <Button type="button" variant="accent">
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>Import CSV</span>
+              </Button>
+            </Link>
+          )}
           <div className="w-44">
             <Select
               aria-label="Sort customers by"

@@ -6,19 +6,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import require_roles
 from app.database import get_db
+from app.models.activity import ActivityType
 from app.models.customer import CustomerPriority, CustomerStatus
 from app.models.user import User, UserRole
 from app.schemas.customer import (
+    ActivityCreateRequest,
+    ActivityListResponse,
+    ActivityNoteUpdateRequest,
+    ActivityResponse,
     CustomerCreateRequest,
     CustomerListResponse,
+    CustomerProfileResponse,
     CustomerResponse,
     CustomerUpdateRequest,
 )
 from app.services.customer_service import (
     create_customer,
+    create_customer_activity,
     get_customer_by_id,
+    get_customer_profile,
+    list_customer_activities,
     list_customers,
     update_customer,
+    update_customer_note,
 )
 
 router = APIRouter(
@@ -68,6 +78,73 @@ async def get_customer(
     db: AsyncSession = Depends(get_db),
 ):
     return await get_customer_by_id(db, customer_id)
+
+
+@router.get("/{customer_id}/profile", response_model=CustomerProfileResponse)
+async def read_customer_profile(
+    customer_id: UUID,
+    _: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_customer_profile(db, customer_id)
+
+
+@router.get(
+    "/{customer_id}/activities", response_model=ActivityListResponse
+)
+async def read_customer_activities(
+    customer_id: UUID,
+    activity_type: ActivityType | None = Query(default=None, alias="type"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    _: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    return await list_customer_activities(
+        db,
+        customer_id,
+        activity_type=activity_type,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post(
+    "/{customer_id}/activities",
+    response_model=ActivityResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_customer_activity(
+    customer_id: UUID,
+    payload: ActivityCreateRequest,
+    current_user: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    return await create_customer_activity(db, customer_id, payload, current_user)
+
+
+@router.patch(
+    "/{customer_id}/activities/{activity_id}",
+    response_model=ActivityResponse,
+)
+async def patch_customer_note(
+    customer_id: UUID,
+    activity_id: UUID,
+    payload: ActivityNoteUpdateRequest,
+    current_user: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    return await update_customer_note(
+        db, customer_id, activity_id, payload, current_user
+    )
 
 
 @router.post("", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)

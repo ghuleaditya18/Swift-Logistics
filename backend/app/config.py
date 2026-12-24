@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     MAX_LOGIN_ATTEMPTS: int = 5
     ACCOUNT_LOCKOUT_MINUTES: int = 15
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    IMPORT_STORAGE_DIR: str = str(BASE_DIR / "storage" / "imports")
+    MAX_IMPORT_ROWS: int = 10_000
 
 
 settings = Settings()

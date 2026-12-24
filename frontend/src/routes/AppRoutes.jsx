@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from '../components/layout/AppLayout'
 import { ActivitiesPage } from '../pages/ActivitiesPage'
 import { AuditLogPage } from '../pages/AuditLogPage'
+import { CustomerImportPage } from '../pages/CustomerImportPage'
+import { CustomerProfilePage } from '../pages/CustomerProfilePage'
 import { CustomersPage } from '../pages/CustomersPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { LoginPage } from '../pages/LoginPage'
@@ -22,6 +24,10 @@ export function AppRoutes() {
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/customers" element={<CustomersPage />} />
+          <Route
+            path="/customers/:customerId"
+            element={<CustomerProfilePage />}
+          />
           <Route path="/activities" element={<ActivitiesPage />} />
 
           <Route element={<RoleRoute allowedRoles={[ROLES.ADMIN]} />}>
@@ -33,6 +39,7 @@ export function AppRoutes() {
             element={<RoleRoute allowedRoles={[ROLES.ADMIN, ROLES.MANAGER]} />}
           >
             <Route path="/audit-logs" element={<AuditLogPage />} />
+            <Route path="/customers/import" element={<CustomerImportPage />} />
           </Route>
         </Route>
       </Route>

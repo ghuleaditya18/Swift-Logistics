@@ -29,4 +29,7 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Uploaded import files and generated error reports
+backend/storage/
 '@ | Set-Content -Encoding utf8 .gitignore
