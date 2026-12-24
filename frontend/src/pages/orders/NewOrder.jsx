@@ -30,7 +30,11 @@ import {
   reverseGeocodeLocation,
   searchLocations,
 } from "../../api/orders";
-import { extractApiErrors, isValidEmail } from "../../utils/formatters";
+import {
+  extractApiErrors,
+  formatCurrency,
+  isValidEmail,
+} from "../../utils/formatters";
 
 const CATEGORY_OPTIONS = [
   { value: "document", label: "Document" },
@@ -69,14 +73,6 @@ const EMPTY_SEARCH_STATE = {
   suggestions: [],
   message: "",
 };
-
-function formatMoney(amount, currencyCode = "INR") {
-  if (amount == null) return "—";
-  const numeric = Number(amount);
-  if (Number.isNaN(numeric)) return "—";
-  const symbol = currencyCode === "INR" ? "₹" : `${currencyCode} `;
-  return `${symbol}${numeric.toFixed(2)}`;
-}
 
 function formatDuration(seconds) {
   if (seconds == null || Number.isNaN(Number(seconds))) return null;
@@ -990,25 +986,25 @@ function NewOrder() {
   const formattedDuration = formatDuration(quote?.duration_seconds);
 
   return (
-    <div className="w-full space-y-4 px-4 py-3.5 lg:px-7 lg:py-4">
+    <div className="page-shell">
       {/* TOP BAR */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] text-slate-500 sm:text-sm">
-            Enter customer details, search or drop pickup and drop pins on the
-            map, and preview live calculated pricing before saving.
+      <div className="page-toolbar">
+        <div className="page-toolbar__copy">
+          <p className="page-toolbar__subtitle">
           </p>
         </div>
 
-        <Button
-          variant="secondary"
-          size="small"
-          onClick={() => navigate("/orders")}
-          disabled={saving}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          Back to Orders
-        </Button>
+        <div className="page-toolbar__actions">
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() => navigate("/orders")}
+            disabled={saving}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Back to Orders</span>
+          </Button>
+        </div>
       </div>
 
       {submitError && (
@@ -1411,9 +1407,6 @@ function NewOrder() {
                 dropAddress={form.drop_address}
                 routeGeometry={quote?.route_geometry || null}
                 onSelectPin={handleSelectPin}
-                onRequestCurrentLocation={handleUseCurrentLocation}
-                locatingCurrent={geolocationState.loading}
-                locatingLabel={geolocationState.statusText || "Locating..."}
                 countryCode={locationConfig.country_code}
                 reverseGeocodingTarget={
                   reverseGeoState.pickupLoading
@@ -1583,17 +1576,17 @@ function NewOrder() {
                   <div className="flex items-center justify-between">
                     <dt className="text-slate-600">Base Amount</dt>
                     <dd className="font-semibold text-[#111A33]">
-                      {formatMoney(quote.base_amount, currency)}
+                      {formatCurrency(quote.base_amount, currency)}
                     </dd>
                   </div>
 
                   <div className="flex items-center justify-between">
                     <dt className="text-slate-600">
                       Distance ({Number(quote.distance_km).toFixed(2)} ×{" "}
-                      {formatMoney(quote.rate_per_km, currency)})
+                      {formatCurrency(quote.rate_per_km, currency)})
                     </dt>
                     <dd className="font-semibold text-[#111A33]">
-                      {formatMoney(quote.distance_amount, currency)}
+                      {formatCurrency(quote.distance_amount, currency)}
                     </dd>
                   </div>
 
@@ -1602,7 +1595,7 @@ function NewOrder() {
                       Extra Weight (&gt; {Number(quote.free_weight_kg)} kg)
                     </dt>
                     <dd className="font-semibold text-[#111A33]">
-                      {formatMoney(quote.weight_amount, currency)}
+                      {formatCurrency(quote.weight_amount, currency)}
                     </dd>
                   </div>
                 </dl>
@@ -1610,7 +1603,7 @@ function NewOrder() {
                 <dl className="space-y-2 pt-0.5">
                   <div className="flex items-center justify-between text-sm font-bold text-[#111A33]">
                     <dt>Order Subtotal</dt>
-                    <dd>{formatMoney(quote.subtotal, currency)}</dd>
+                    <dd>{formatCurrency(quote.subtotal, currency)}</dd>
                   </div>
 
                   <div className="flex items-center justify-between text-slate-500">
@@ -1619,13 +1612,13 @@ function NewOrder() {
                       {(Number(quote.tax_rate) * 100).toFixed(0)}%)
                     </dt>
                     <dd className="font-medium text-slate-700">
-                      {formatMoney(quote.tax, currency)}
+                      {formatCurrency(quote.tax, currency)}
                     </dd>
                   </div>
 
                   <div className="flex items-center justify-between rounded-lg bg-[#EEF1FF] px-3 py-2 text-sm font-bold text-[#3144D3]">
                     <dt>Estimated Invoice Total</dt>
-                    <dd>{formatMoney(quote.final_total, currency)}</dd>
+                    <dd>{formatCurrency(quote.final_total, currency)}</dd>
                   </div>
                 </dl>
               </div>

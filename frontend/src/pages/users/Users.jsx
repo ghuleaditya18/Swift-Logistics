@@ -6,8 +6,6 @@ import {
   UserX,
   UserCheck,
   Trash2,
-  ChevronLeft,
-  ChevronRight,
   Users as UsersIcon,
   Crown,
   Headset,
@@ -22,6 +20,8 @@ import {
 import DataTable from "../../components/common/DataTable";
 import Dialog from "../../components/common/Dialog";
 import Button from "../../components/common/Button";
+import SummaryCard from "../../components/common/SummaryCard";
+import PaginationBar from "../../components/common/PaginationBar";
 import { TextInput, SelectInput } from "../../components/common/FormField";
 
 import {
@@ -34,7 +34,6 @@ import {
   extractApiErrors,
   formatDateTime,
   getErrorMessage,
-  getPageNumbers,
   validateEmailInput,
 } from "../../utils/formatters";
 
@@ -162,40 +161,6 @@ function RoleBadge({ role }) {
 }
 
 // --------------------------------------------------
-// SUMMARY CARD
-// --------------------------------------------------
-
-function SummaryCard({
-  title,
-  value,
-  icon: Icon,
-  cardClass,
-  iconClass,
-}) {
-  return (
-    <div
-      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 shadow-2xs transition-shadow hover:shadow-xs min-[380px]:gap-2.5 min-[380px]:px-3.5 sm:px-4 sm:py-3 ${cardClass}`}
-    >
-      <div className="min-w-0">
-        <p className="truncate text-[11px] font-medium text-slate-600 sm:text-xs">
-          {title}
-        </p>
-        <h3 className="mt-0.5 text-lg font-bold leading-tight tracking-tight text-[#111A33] min-[380px]:text-xl sm:text-2xl">
-          {value ?? 0}
-        </h3>
-      </div>
-
-      <div
-        aria-hidden="true"
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg min-[380px]:h-9 min-[380px]:w-9 min-[380px]:rounded-xl sm:h-10 sm:w-10 ${iconClass}`}
-      >
-        <Icon size={17} strokeWidth={2} className="sm:h-5 sm:w-5" />
-      </div>
-    </div>
-  );
-}
-
-// --------------------------------------------------
 // DIRECT ACTION ICON BUTTON
 // --------------------------------------------------
 
@@ -222,9 +187,9 @@ function ActionIconButton({ label, onClick, className, children }) {
 }
 
 function UserActions({ user, onEdit, onToggleAvailability, onDelete }) {
-  const availabilityLabel = user.is_active
-    ? "Mark Not Available"
-    : "Mark Available";
+  const statusActionLabel = user.is_active
+    ? "Deactivate User"
+    : "Activate User";
 
   return (
     <div className="flex items-center justify-end gap-1">
@@ -237,7 +202,7 @@ function UserActions({ user, onEdit, onToggleAvailability, onDelete }) {
       </ActionIconButton>
 
       <ActionIconButton
-        label={availabilityLabel}
+        label={statusActionLabel}
         onClick={() => onToggleAvailability(user)}
         className={
           user.is_active
@@ -578,8 +543,8 @@ function Users() {
       await updateUser(pendingAvailabilityUser.id, { is_active: nextActive });
 
       setSuccess(
-        `${formatUserLabel(pendingAvailabilityUser)} is now marked as ${
-          nextActive ? "available" : "not available"
+        `${formatUserLabel(pendingAvailabilityUser)} is now ${
+          nextActive ? "active" : "inactive"
         }.`,
       );
 
@@ -644,18 +609,16 @@ function Users() {
       key: "full_name",
       label: "User",
       width: "24%",
-      render: (value, row) => (
-        <div className="min-w-0">
+      render: (value) =>
+        value ? (
           <span className="block truncate font-semibold text-[#111A33]">
-            {value || row.email}
+            {value}
           </span>
-          {!value && (
-            <span className="block text-[11px] text-slate-400">
-              Name not set
-            </span>
-          )}
-        </div>
-      ),
+        ) : (
+          <span className="block text-xs font-medium italic text-slate-400">
+            Name not set
+          </span>
+        ),
     },
     {
       key: "email",
@@ -711,9 +674,6 @@ function Users() {
   // ------------------------------------------------
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const startRecord = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const endRecord = Math.min(page * PAGE_SIZE, total);
-  const pageNumbers = getPageNumbers(page, totalPages);
 
   const hasOpenModal =
     dialogOpen ||
@@ -725,22 +685,22 @@ function Users() {
   // ------------------------------------------------
 
   return (
-    <div className="w-full space-y-3 px-4 py-3 lg:px-7 lg:py-3.5">
+    <div className="page-shell">
       {/* TOP SUBTITLE & PRIMARY ACTION */}
 
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 flex-1 text-[13px] leading-snug text-slate-500 sm:text-sm">
-          Manage system users, their roles and account access.
-        </p>
+      <div className="page-toolbar">
+        <div className="page-toolbar__copy">
+          <p className="page-toolbar__subtitle">
+            Manage system users, their roles, and account access.
+          </p>
+        </div>
 
-        <Button
-          size="small"
-          onClick={openCreateDialog}
-          className="shrink-0"
-        >
-          <Plus size={15} aria-hidden="true" />
-          Add User
-        </Button>
+        <div className="page-toolbar__actions">
+          <Button size="small" onClick={openCreateDialog}>
+            <Plus size={15} aria-hidden="true" />
+            <span>Add User</span>
+          </Button>
+        </div>
       </div>
 
       {/* SUCCESS MESSAGE */}
@@ -776,106 +736,100 @@ function Users() {
 
       {/* SUMMARY CARDS */}
 
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+      <div className="summary-grid">
         <SummaryCard
           title="Total Users"
           value={summary.total_users}
           icon={UsersIcon}
-          cardClass="border-[#E2E8FF] bg-[#F5F7FF]"
-          iconClass="bg-[#E5EBFF] text-[#3144D3]"
+          tone="blue"
         />
 
         <SummaryCard
           title="Admins"
           value={summary.admins}
           icon={Crown}
-          cardClass="border-[#FDEFC7] bg-[#FFFBEB]"
-          iconClass="bg-[#FEF3C7] text-[#D97706]"
+          tone="amber"
         />
 
         <SummaryCard
           title="Dispatchers"
           value={summary.dispatchers}
           icon={Headset}
-          cardClass="border-[#EAE4FF] bg-[#F6F4FF]"
-          iconClass="bg-[#EDE9FE] text-[#7C3AED]"
+          tone="indigo"
         />
 
         <SummaryCard
           title="Drivers"
           value={summary.drivers}
           icon={Truck}
-          cardClass="border-[#D8F5E1] bg-[#F0FDF4]"
-          iconClass="bg-[#DCFCE7] text-[#16A34A]"
+          tone="emerald"
         />
       </div>
 
       {/* FILTER TOOLBAR */}
 
-      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
-        <div className="relative flex-1">
-          <Search
-            size={15}
-            aria-hidden="true"
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-          />
+      <div className="filter-card">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search
+              size={15}
+              aria-hidden="true"
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
 
-          <input
-            type="search"
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search by name or email..."
-            className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none transition placeholder:text-slate-400 focus:border-[#3144D3] focus:ring-2 focus:ring-[#3144D3]/10 sm:h-9"
-            aria-label="Search users by name or email"
-          />
-        </div>
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="Search by name or email..."
+              className="filter-control filter-control--search w-full"
+              aria-label="Search users by name or email"
+            />
+          </div>
 
-        <div className="grid grid-cols-2 items-center gap-2.5 sm:flex sm:flex-wrap">
-          <select
-            value={roleFilter}
-            onChange={(event) => {
-              setRoleFilter(event.target.value);
-              setPage(1);
-            }}
-            className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-40 lg:w-44"
-            aria-label="Filter by role"
-          >
-            <option value="">All Roles</option>
-
-            {roleOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(event) => {
-              setStatusFilter(event.target.value);
-              setPage(1);
-            }}
-            className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none transition focus:border-[#3144D3] sm:h-9 sm:w-40 lg:w-44"
-            aria-label="Filter by status"
-          >
-            <option value="">All Status</option>
-
-            {statusOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-
-          <div className="col-span-2 flex justify-end sm:col-span-1">
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={resetFilters}
+          <div className="grid grid-cols-2 items-center gap-2.5 sm:flex sm:flex-wrap">
+            <select
+              value={roleFilter}
+              onChange={(event) => {
+                setRoleFilter(event.target.value);
+                setPage(1);
+              }}
+              className="filter-control w-full min-w-0 sm:w-40 lg:w-44"
+              aria-label="Filter by role"
             >
-              <RotateCcw size={14} aria-hidden="true" />
-              Reset
-            </Button>
+              <option value="">All Roles</option>
+
+              {roleOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value);
+                setPage(1);
+              }}
+              className="filter-control w-full min-w-0 sm:w-40 lg:w-44"
+              aria-label="Filter by status"
+            >
+              <option value="">All Statuses</option>
+
+              {statusOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+
+            <div className="col-span-2 flex justify-end sm:col-span-1">
+              <Button variant="secondary" size="small" onClick={resetFilters}>
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>Reset</span>
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -950,62 +904,17 @@ function Users() {
 
         {/* TABLE FOOTER / PAGINATION */}
 
-        <div className="flex flex-col items-center justify-between gap-2.5 border-t border-slate-200 px-3.5 py-3 sm:flex-row sm:px-4 sm:py-2.5">
-          <p className="text-center text-xs text-slate-500 sm:text-left">
-            Showing{" "}
-            <span className="font-semibold text-[#111A33]">
-              {startRecord} - {endRecord}
-            </span>{" "}
-            of <span className="font-semibold text-[#111A33]">{total}</span>{" "}
-            users{" "}
-            <span className="text-slate-400">
-              · Page {page} of {totalPages}
-            </span>
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <button
-              type="button"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((previous) => previous - 1)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-40 sm:h-7 sm:w-7 sm:rounded-md"
-              aria-label="Previous page"
-            >
-              <ChevronLeft size={15} />
-            </button>
-
-            {pageNumbers.map((pageNumber) => {
-              const isCurrent = pageNumber === page;
-
-              return (
-                <button
-                  key={pageNumber}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setPage(pageNumber)}
-                  aria-current={isCurrent ? "page" : undefined}
-                  className={`flex h-9 min-w-[36px] items-center justify-center rounded-lg border px-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] sm:h-7 sm:min-w-[28px] sm:rounded-md ${
-                    isCurrent
-                      ? "border-[#3144D3] bg-[#3144D3] text-white"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  {pageNumber}
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              disabled={page >= totalPages || loading}
-              onClick={() => setPage((previous) => previous + 1)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] disabled:cursor-not-allowed disabled:opacity-40 sm:h-7 sm:w-7 sm:rounded-md"
-              aria-label="Next page"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
-        </div>
+        <PaginationBar
+          total={total}
+          page={page}
+          pageSize={PAGE_SIZE}
+          totalPages={totalPages}
+          itemLabel="users"
+          loading={loading}
+          onPageChange={setPage}
+          showPageCount
+          navAriaLabel="Users pagination"
+        />
       </section>
 
       {/* CREATE / EDIT USER DIALOG */}
@@ -1021,25 +930,15 @@ function Users() {
         }
         size="medium"
         footer={
-          <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end sm:gap-3">
-            <Button
-              variant="secondary"
-              onClick={closeDialog}
-              disabled={saving}
-              className="w-full sm:w-auto"
-            >
+          <>
+            <Button variant="secondary" onClick={closeDialog} disabled={saving}>
               Cancel
             </Button>
 
-            <Button
-              type="submit"
-              form="user-form"
-              loading={saving}
-              className="w-full sm:w-auto"
-            >
+            <Button type="submit" form="user-form" loading={saving}>
               {selectedUser ? "Save Changes" : "Create User"}
             </Button>
-          </div>
+          </>
         }
       >
         <form
@@ -1156,8 +1055,8 @@ function Users() {
               value={String(form.is_active)}
               onChange={handleChange}
               options={[
-                { value: "true", label: "Active (Available)" },
-                { value: "false", label: "Inactive (Not Available)" },
+                { value: "true", label: "Active" },
+                { value: "false", label: "Inactive" },
               ]}
               required
             />
@@ -1173,7 +1072,7 @@ function Users() {
               <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
                 <TextInput
                   name="licence_no"
-                  label="Licence No."
+                  label="Licence Number"
                   value={form.licence_no}
                   onChange={handleChange}
                   placeholder="Enter licence number"
@@ -1195,10 +1094,10 @@ function Users() {
 
               <TextInput
                 name="vehicle_no"
-                label="Vehicle No."
+                label="Vehicle Number"
                 value={form.vehicle_no}
                 onChange={handleChange}
-                placeholder="Enter vehicle number"
+                placeholder="Enter vehicle registration number"
                 error={fieldErrors.vehicle_no}
                 required={!selectedUser || selectedUser.role !== "driver"}
               />
@@ -1214,24 +1113,23 @@ function Users() {
         </form>
       </Dialog>
 
-      {/* AVAILABILITY CONFIRMATION DIALOG */}
+      {/* ACCOUNT STATUS CONFIRMATION DIALOG */}
 
       <Dialog
         open={Boolean(pendingAvailabilityUser)}
         onClose={closeAvailabilityDialog}
         title={
           pendingAvailabilityUser?.is_active
-            ? "Mark User Not Available?"
-            : "Mark User Available?"
+            ? "Deactivate User?"
+            : "Activate User?"
         }
         size="small"
         footer={
-          <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end sm:gap-3">
+          <>
             <Button
               variant="secondary"
               onClick={closeAvailabilityDialog}
               disabled={togglingStatus}
-              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
@@ -1242,13 +1140,10 @@ function Users() {
               }
               onClick={confirmAvailabilityToggle}
               loading={togglingStatus}
-              className="w-full sm:w-auto"
             >
-              {pendingAvailabilityUser?.is_active
-                ? "Not Available"
-                : "Available"}
+              {pendingAvailabilityUser?.is_active ? "Deactivate" : "Activate"}
             </Button>
-          </div>
+          </>
         }
       >
         <div className="space-y-3">
@@ -1276,19 +1171,18 @@ function Users() {
           </div>
 
           <p className="text-sm leading-6 text-slate-600">
-            Are you sure you want to mark{" "}
+            Are you sure you want to{" "}
+            {pendingAvailabilityUser?.is_active ? "deactivate" : "activate"}{" "}
             <strong className="font-semibold text-[#111A33]">
               {formatUserLabel(pendingAvailabilityUser)}
-            </strong>{" "}
-            as{" "}
-            {pendingAvailabilityUser?.is_active ? "not available" : "available"}
+            </strong>
             ?
           </p>
 
           <p className="text-xs leading-5 text-slate-500">
             {pendingAvailabilityUser?.is_active
-              ? "The user will not be able to log in until marked available again."
-              : "The user will be able to log in and access their account again."}
+              ? "The user will not be able to sign in until their account is activated again."
+              : "The user will be able to sign in and access their account again."}
           </p>
         </div>
       </Dialog>
@@ -1301,12 +1195,11 @@ function Users() {
         title="Delete User?"
         size="small"
         footer={
-          <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end sm:gap-3">
+          <>
             <Button
               variant="secondary"
               onClick={closeDeleteDialog}
               disabled={deleting}
-              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
@@ -1315,11 +1208,10 @@ function Users() {
               variant="danger"
               onClick={confirmDelete}
               loading={deleting}
-              className="w-full sm:w-auto"
             >
               Delete
             </Button>
-          </div>
+          </>
         }
       >
         <div className="space-y-3">

@@ -2,22 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Plus,
-  ChevronLeft,
-  ChevronRight,
   RefreshCw,
   Search,
   RotateCcw,
   ArrowUpDown,
   SlidersHorizontal,
   Archive,
+  Upload,
 } from "lucide-react";
 
 import DataTable from "../../components/common/DataTable";
 import Button from "../../components/common/Button";
+import PaginationBar from "../../components/common/PaginationBar";
 import OrderStatusDialog from "../../components/orders/OrderStatusDialog";
 import OrderHistoryDialog from "../../components/orders/OrderHistoryDialog";
 import OrderEditDialog from "../../components/orders/OrderEditDialog";
 import OrderArchiveDialog from "../../components/orders/OrderArchiveDialog";
+import OrderCsvImportDialog from "../../components/orders/OrderCsvImportDialog";
 import OrderRowActions from "../../components/orders/OrderRowActions";
 import OrdersToast from "../../components/orders/OrdersToast";
 import {
@@ -34,7 +35,6 @@ import {
   formatDateTime,
   formatFieldLabel,
   getErrorMessage,
-  getPageNumbers,
 } from "../../utils/formatters";
 import "./Orders.css";
 
@@ -152,6 +152,7 @@ function Orders() {
   // Row selection (active view for Admin/Dispatcher)
   const [selectedIds, setSelectedIds] = useState([]);
   const selectAllRef = useRef(null);
+  const mobileSelectAllRef = useRef(null);
 
   // Driver options for staff filter dropdown
   const [driverOptions, setDriverOptions] = useState([]);
@@ -169,6 +170,7 @@ function Orders() {
     order: null,
   });
   const [historyOrder, setHistoryOrder] = useState(null);
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
 
   const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
@@ -283,6 +285,9 @@ function Orders() {
   useEffect(() => {
     if (selectAllRef.current) {
       selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+    if (mobileSelectAllRef.current) {
+      mobileSelectAllRef.current.indeterminate = someVisibleSelected;
     }
   }, [someVisibleSelected]);
 
@@ -488,8 +493,16 @@ function Orders() {
       : []),
     {
       key: "number",
-      label: "Order #",
-      render: (value) => <span className="orders-cell-number">{value}</span>,
+      label: "Order",
+      render: (value, row) => (
+        <button
+          type="button"
+          onClick={() => navigate(`/orders/${row.id}`)}
+          className="orders-cell-number text-left hover:text-[#3144D3] hover:underline focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+        >
+          {value}
+        </button>
+      ),
     },
     {
       key: "customer_name",
@@ -526,7 +539,7 @@ function Orders() {
     },
     {
       key: "driver_email",
-      label: "Driver",
+      label: "Assigned Driver",
       render: (value, row) => {
         const primaryName = row.driver_full_name || value;
         if (!primaryName) {
@@ -555,7 +568,14 @@ function Orders() {
     },
     {
       key: "total",
-      label: "Price",
+      label: (
+        <span
+          className="orders-subtotal-head"
+          title="Pre-tax order subtotal; tax is added on invoice"
+        >
+          Subtotal <span className="orders-subtotal-head__note">(Pre-tax)</span>
+        </span>
+      ),
       headerClassName: "orders-table__num-head",
       cellClassName: "orders-table__num-cell",
       render: (value) => (
@@ -591,6 +611,7 @@ function Orders() {
           disabled={loading}
           isArchivedView={isArchivedView}
           onSelectAction={handleOpenAction}
+          onViewDetails={(ord) => navigate(`/orders/${ord.id}`)}
           onEditOrder={setEditOrderTarget}
           onArchiveOrder={(ord) =>
             setArchiveDialog({ open: true, mode: "single", order: ord })
@@ -604,9 +625,6 @@ function Orders() {
     },
   ];
 
-  const startRecord = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const endRecord = Math.min(page * pageSize, total);
-  const pageNumbers = getPageNumbers(page, pages);
   const emptyMessage = isArchivedView
     ? hasActiveFilters
       ? "No archived orders match the current filters."
@@ -622,21 +640,40 @@ function Orders() {
     : SORT_BY_OPTIONS;
 
   return (
-    <div className="orders-page">
-      {/* PAGE HEADER */}
-      <header className="orders-header">
-        <div className="orders-header__copy">
-          <h2 className="orders-header__title">
-            {isDriver ? "My Jobs" : "Orders"}
-          </h2>
-          <p className="orders-header__subtitle">
-            {isDriver
-              ? "View your assigned delivery jobs and update order statuses."
-              : "Manage, search and monitor customer delivery orders."}
-          </p>
-        </div>
+    <div className="page-shell orders-page">
+      {/* PAGE TOOLBAR */}
+      <div className="page-toolbar">
+        {isStaff ? (
+          <div
+            role="tablist"
+            aria-label="Order list views"
+            className="orders-tabs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isArchivedView}
+              onClick={() => handleSwitchViewMode("active")}
+              className={`orders-tab ${!isArchivedView ? "orders-tab--active" : ""}`}
+            >
+              Active Orders
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isArchivedView}
+              onClick={() => handleSwitchViewMode("archived")}
+              className={`orders-tab ${isArchivedView ? "orders-tab--active" : ""}`}
+            >
+              <Archive size={13} aria-hidden="true" />
+              <span>Archived Orders</span>
+            </button>
+          </div>
+        ) : (
+          <div />
+        )}
 
-        <div className="orders-header__actions">
+        <div className="page-toolbar__actions">
           <Button
             variant="secondary"
             size="small"
@@ -646,7 +683,6 @@ function Orders() {
               setReloadKey((k) => k + 1);
             }}
             aria-label="Refresh orders"
-            className="orders-header__btn"
           >
             <RefreshCw
               size={14}
@@ -657,46 +693,28 @@ function Orders() {
           </Button>
 
           {isStaff && (
-            <Button
-              size="small"
-              onClick={() => navigate("/orders/new")}
-              className="orders-header__btn"
-            >
-              <Plus size={15} aria-hidden="true" />
-              <span>New Order</span>
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={loading}
+                onClick={() => setCsvImportOpen(true)}
+              >
+                <Upload size={14} aria-hidden="true" />
+                <span>CSV Import</span>
+              </Button>
+
+              <Button
+                size="small"
+                onClick={() => navigate("/orders/new")}
+              >
+                <Plus size={15} aria-hidden="true" />
+                <span>New Order</span>
+              </Button>
+            </>
           )}
         </div>
-      </header>
-
-      {/* ACTIVE / ARCHIVED TABS */}
-      {isStaff && (
-        <div
-          role="tablist"
-          aria-label="Order list views"
-          className="orders-tabs"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!isArchivedView}
-            onClick={() => handleSwitchViewMode("active")}
-            className={`orders-tab ${!isArchivedView ? "orders-tab--active" : ""}`}
-          >
-            Active Orders
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isArchivedView}
-            onClick={() => handleSwitchViewMode("archived")}
-            className={`orders-tab ${isArchivedView ? "orders-tab--active" : ""}`}
-          >
-            <Archive size={13} aria-hidden="true" />
-            <span>Archived Orders</span>
-          </button>
-        </div>
-      )}
+      </div>
 
       {(error || dateRangeInvalid) && (
         <div
@@ -747,7 +765,7 @@ function Orders() {
                   type="search"
                   value={searchInput}
                   onChange={(event) => setSearchInput(event.target.value)}
-                  placeholder="Search order #, name, phone..."
+                  placeholder="Search order, name, phone..."
                   aria-label="Search orders"
                   className="orders-control orders-control--search"
                 />
@@ -978,6 +996,31 @@ function Orders() {
       <section className="orders-surface">
         {/* Mobile & Portrait Tablet Cards (< 1024px) */}
         <div className="orders-cards-wrap" aria-busy={loading}>
+          {showSelectionColumn && !loading && orders.length > 0 && (
+            <div className="orders-cards-select-bar">
+              <label className="orders-cards-select-label">
+                <input
+                  ref={mobileSelectAllRef}
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={handleToggleSelectAll}
+                  aria-label="Select all visible orders"
+                  className="orders-checkbox"
+                />
+                <span>
+                  {allVisibleSelected
+                    ? "Deselect all on page"
+                    : "Select all on page"}
+                </span>
+              </label>
+              {selectedOrders.length > 0 && (
+                <span className="orders-cards-select-count">
+                  {selectedOrders.length} selected
+                </span>
+              )}
+            </div>
+          )}
+
           {loading ? (
             <div className="data-table__state" role="status" aria-live="polite">
               <span className="data-table__spinner" aria-hidden="true" />
@@ -1004,7 +1047,13 @@ function Orders() {
                         />
                       )}
                       <div className="min-w-0">
-                        <p className="orders-cell-number">{order.number}</p>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/orders/${order.id}`)}
+                          className="orders-cell-number text-left hover:text-[#3144D3] hover:underline focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+                        >
+                          {order.number}
+                        </button>
                         <p className="truncate text-xs font-semibold text-[#111A33]">
                           {order.customer_name}
                         </p>
@@ -1015,7 +1064,10 @@ function Orders() {
                     </div>
                     <div className="flex flex-col items-end gap-1">
                       <StatusBadge status={order.status} />
-                      <span className="orders-cell-price">
+                      <span
+                        className="orders-cell-price"
+                        title="Pre-tax order subtotal"
+                      >
                         {formatCurrency(order.total)}
                       </span>
                     </div>
@@ -1055,6 +1107,7 @@ function Orders() {
                       disabled={loading}
                       isArchivedView={isArchivedView}
                       onSelectAction={handleOpenAction}
+                      onViewDetails={(ord) => navigate(`/orders/${ord.id}`)}
                       onEditOrder={setEditOrderTarget}
                       onArchiveOrder={(ord) =>
                         setArchiveDialog({
@@ -1092,88 +1145,24 @@ function Orders() {
         </div>
 
         {/* PAGINATION */}
-        <div className="orders-pagination">
-          <div className="orders-pagination__left">
-            <p>
-              Showing{" "}
-              <span className="font-semibold text-[#111A33]">
-                {startRecord}–{endRecord}
-              </span>{" "}
-              of <span className="font-semibold text-[#111A33]">{total}</span>{" "}
-              {isArchivedView ? "archived orders" : "orders"}
-            </p>
-
-            <label className="inline-flex items-center gap-1.5">
-              <span>Rows per page:</span>
-              <select
-                value={pageSize}
-                onChange={(event) => {
-                  setPageSize(Number(event.target.value));
-                  clearSelectionAndGoPage1();
-                }}
-                aria-label="Rows per page"
-                className="orders-pagination__rows-select"
-              >
-                {PAGE_SIZE_OPTIONS.map((size) => (
-                  <option key={size} value={size}>
-                    {size}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <nav
-            aria-label="Orders pagination"
-            className="orders-pagination__nav"
-          >
-            <button
-              type="button"
-              disabled={page <= 1 || loading}
-              onClick={() => {
-                setSelectedIds([]);
-                setPage((p) => p - 1);
-              }}
-              className="orders-page-btn"
-              aria-label="Previous page"
-            >
-              <ChevronLeft size={14} aria-hidden="true" />
-              <span className="hidden sm:inline">Previous</span>
-            </button>
-
-            {pageNumbers.map((pageNumber) => (
-              <button
-                key={pageNumber}
-                type="button"
-                disabled={loading}
-                onClick={() => {
-                  setSelectedIds([]);
-                  setPage(pageNumber);
-                }}
-                aria-current={pageNumber === page ? "page" : undefined}
-                className={`orders-page-btn ${
-                  pageNumber === page ? "orders-page-btn--active" : ""
-                }`}
-              >
-                {pageNumber}
-              </button>
-            ))}
-
-            <button
-              type="button"
-              disabled={page >= pages || loading}
-              onClick={() => {
-                setSelectedIds([]);
-                setPage((p) => p + 1);
-              }}
-              className="orders-page-btn"
-              aria-label="Next page"
-            >
-              <span className="hidden sm:inline">Next</span>
-              <ChevronRight size={14} aria-hidden="true" />
-            </button>
-          </nav>
-        </div>
+        <PaginationBar
+          total={total}
+          page={page}
+          pageSize={pageSize}
+          totalPages={pages}
+          itemLabel={isArchivedView ? "archived orders" : "orders"}
+          loading={loading}
+          onPageChange={(nextPage) => {
+            setSelectedIds([]);
+            setPage(nextPage);
+          }}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            clearSelectionAndGoPage1();
+          }}
+          navAriaLabel="Orders pagination"
+        />
       </section>
 
       <OrderStatusDialog
@@ -1193,6 +1182,11 @@ function Orders() {
         order={editOrderTarget}
         onClose={() => setEditOrderTarget(null)}
         onSuccess={handleEditSuccess}
+        onConflictRefresh={() => {
+          setEditOrderTarget(null);
+          setSelectedIds([]);
+          setReloadKey((k) => k + 1);
+        }}
       />
 
       <OrderArchiveDialog
@@ -1213,6 +1207,28 @@ function Orders() {
         order={historyOrder}
         onClose={() => setHistoryOrder(null)}
       />
+
+      {isStaff && (
+        <OrderCsvImportDialog
+          open={csvImportOpen}
+          onClose={() => setCsvImportOpen(false)}
+          onImported={(result) => {
+            setSelectedIds([]);
+            setReloadKey((k) => k + 1);
+            const importedCount = Number(result?.imported_count || 0);
+            const skippedDup = Number(result?.skipped_duplicate_count || 0);
+            const failedCount = Number(result?.failed_count || 0);
+            showToast({
+              tone: importedCount > 0 ? "success" : "error",
+              durationMs: 5000,
+              message:
+                importedCount > 0
+                  ? `CSV import complete: ${importedCount} order${importedCount === 1 ? "" : "s"} created${skippedDup > 0 ? `, ${skippedDup} duplicate skipped` : ""}${failedCount > 0 ? `, ${failedCount} failed` : ""}.`
+                  : `CSV import finished with 0 orders created (${failedCount} failed, ${skippedDup} duplicate).`,
+            });
+          }}
+        />
+      )}
 
       {toast && (
         <OrdersToast

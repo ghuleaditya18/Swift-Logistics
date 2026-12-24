@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -105,10 +106,81 @@ function Sidebar({
   onClose,
   onLogout,
   loggingOut = false,
+  width = 260,
+  minWidth = 220,
+  maxWidth = 360,
+  onWidthChange,
+  onResizingChange,
 }) {
   const groups = navigationByRole[role] || [];
   // Always render the expanded drawer content when opened on mobile.
   const isCollapsedView = collapsed && !mobileOpen;
+  const [resizing, setResizing] = useState(false);
+
+  const clampWidth = (candidate) => {
+    const viewportCap =
+      typeof window !== "undefined" && window.innerWidth >= 1024
+        ? Math.max(minWidth, Math.min(maxWidth, Math.floor(window.innerWidth * 0.36)))
+        : maxWidth;
+    const rounded = Math.round(candidate);
+    return Math.min(viewportCap, Math.max(minWidth, rounded));
+  };
+
+  useEffect(() => {
+    onResizingChange?.(resizing);
+  }, [resizing, onResizingChange]);
+
+  const handleResizerPointerDown = (event) => {
+    if (isCollapsedView || !onWidthChange) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = width;
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+
+    setResizing(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const handlePointerMove = (moveEvent) => {
+      const nextWidth = clampWidth(startWidth + (moveEvent.clientX - startX));
+      onWidthChange(nextWidth);
+    };
+
+    const cleanup = () => {
+      setResizing(false);
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  };
+
+  const handleResizerKeyDown = (event) => {
+    if (isCollapsedView || !onWidthChange) return;
+    const step = event.shiftKey ? 24 : 12;
+
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      onWidthChange(clampWidth(width + step));
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      onWidthChange(clampWidth(width - step));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      onWidthChange(minWidth);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      onWidthChange(clampWidth(maxWidth));
+    }
+  };
 
   return (
     <aside
@@ -116,6 +188,7 @@ function Sidebar({
       className={`sidebar
         ${isCollapsedView ? "sidebar--collapsed" : ""}
         ${mobileOpen ? "sidebar--mobile-open" : ""}
+        ${resizing ? "sidebar--resizing" : ""}
       `}
     >
       {/* --------------------------------------------
@@ -254,6 +327,26 @@ function Sidebar({
               </span>
             )}
           </button>
+        </div>
+      )}
+
+      {!isCollapsedView && onWidthChange && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={minWidth}
+          aria-valuemax={maxWidth}
+          aria-valuenow={width}
+          tabIndex={0}
+          title="Drag or use Left/Right arrows to resize sidebar"
+          onPointerDown={handleResizerPointerDown}
+          onKeyDown={handleResizerKeyDown}
+          className={`sidebar__resizer ${
+            resizing ? "sidebar__resizer--active" : ""
+          }`}
+        >
+          <span aria-hidden="true" className="sidebar__resizer-grip" />
         </div>
       )}
     </aside>

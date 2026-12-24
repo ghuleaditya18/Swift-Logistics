@@ -44,9 +44,14 @@ from app.schemas.orders import (
     OrderBulkArchiveRequest,
     OrderBulkArchiveResponse,
     OrderCreate,
+    OrderDetailResponse,
+    OrderDriverDetail,
     OrderEventItem,
     OrderEventsResponse,
+    OrderInvoiceDetail,
     OrderListResponse,
+    OrderPricingBreakdown,
+    OrderProofDetail,
     OrderQuoteRequest,
     OrderQuoteResponse,
     OrderResponse,
@@ -284,6 +289,93 @@ async def estimate_order_travel_eta(
     }
 
 
+async def persist_new_order_in_session(
+    db: AsyncSession,
+    *,
+    payload: OrderCreate,
+    normalized_phone: str,
+    pricing,
+    settings_row,
+    actor: User,
+    event_reason: str = "Order created.",
+    audit_description_prefix: str = "Created order",
+    ip_address: str | None = None,
+    request_id: str | None = None,
+) -> Order:
+    """Insert Order, initial OrderEvent, and AuditLog within current transaction."""
+    order_number = await generate_order_number(
+        db,
+        time_zone=settings_row.time_zone,
+    )
+    tracking_code = await generate_unique_tracking_code(db)
+    now_utc = datetime.now(timezone.utc)
+
+    order = Order(
+        number=order_number,
+        tracking_code=tracking_code,
+        customer_name=payload.customer_name,
+        customer_phone=normalized_phone,
+        customer_email=(
+            str(payload.customer_email) if payload.customer_email else None
+        ),
+        pickup_address=payload.pickup_address,
+        pickup_lat=payload.pickup_lat,
+        pickup_lng=payload.pickup_lng,
+        drop_address=payload.drop_address,
+        drop_lat=payload.drop_lat,
+        drop_lng=payload.drop_lng,
+        category=payload.category,
+        description=payload.description,
+        weight_kg=pricing.weight_kg,
+        instructions=payload.instructions,
+        distance_km=pricing.distance_km,
+        base_amount=pricing.base_amount,
+        distance_amount=pricing.distance_amount,
+        weight_amount=pricing.weight_amount,
+        total=pricing.subtotal,
+        status=OrderStatus.PENDING,
+    )
+    db.add(order)
+    await db.flush()
+
+    initial_event = OrderEvent(
+        order_id=order.id,
+        old_status=None,
+        new_status=OrderStatus.PENDING,
+        user_id=actor.id,
+        reason=event_reason,
+        event_at=now_utc,
+    )
+    db.add(initial_event)
+
+    await record_audit_log(
+        db,
+        actor=actor,
+        module="Orders",
+        action="CREATE",
+        entity_type="order",
+        entity_id=order.id,
+        description=(
+            f"{audit_description_prefix} {order.number} ({order.customer_name})."
+        ),
+        old_values=None,
+        new_values={
+            "number": order.number,
+            "customer_name": order.customer_name,
+            "customer_phone": order.customer_phone,
+            "category": order.category.value,
+            "weight_kg": str(order.weight_kg),
+            "distance_km": str(order.distance_km),
+            "total": str(order.total),
+            "status": order.status.value,
+        },
+        ip_address=ip_address,
+        request_id=request_id,
+    )
+
+    return order
+
+
 async def create_order(
     db: AsyncSession,
     *,
@@ -324,76 +416,16 @@ async def create_order(
     )
 
     try:
-        order_number = await generate_order_number(
+        order = await persist_new_order_in_session(
             db,
-            time_zone=settings_row.time_zone,
-        )
-        tracking_code = await generate_unique_tracking_code(db)
-        now_utc = datetime.now(timezone.utc)
-
-        order = Order(
-            number=order_number,
-            tracking_code=tracking_code,
-            customer_name=payload.customer_name,
-            customer_phone=normalized_phone,
-            customer_email=(
-                str(payload.customer_email)
-                if payload.customer_email
-                else None
-            ),
-            pickup_address=payload.pickup_address,
-            pickup_lat=payload.pickup_lat,
-            pickup_lng=payload.pickup_lng,
-            drop_address=payload.drop_address,
-            drop_lat=payload.drop_lat,
-            drop_lng=payload.drop_lng,
-            category=payload.category,
-            description=payload.description,
-            weight_kg=pricing.weight_kg,
-            instructions=payload.instructions,
-            distance_km=pricing.distance_km,
-            base_amount=pricing.base_amount,
-            distance_amount=pricing.distance_amount,
-            weight_amount=pricing.weight_amount,
-            total=pricing.subtotal,
-            status=OrderStatus.PENDING,
-        )
-        db.add(order)
-        await db.flush()
-
-        initial_event = OrderEvent(
-            order_id=order.id,
-            old_status=None,
-            new_status=OrderStatus.PENDING,
-            user_id=actor.id,
-            reason="Order created.",
-            event_at=now_utc,
-        )
-        db.add(initial_event)
-
-        await record_audit_log(
-            db,
+            payload=payload,
+            normalized_phone=normalized_phone,
+            pricing=pricing,
+            settings_row=settings_row,
             actor=actor,
-            module="Orders",
-            action="CREATE",
-            entity_type="order",
-            entity_id=order.id,
-            description=f"Created order {order.number} ({order.customer_name}).",
-            old_values=None,
-            new_values={
-                "number": order.number,
-                "customer_name": order.customer_name,
-                "customer_phone": order.customer_phone,
-                "category": order.category.value,
-                "weight_kg": str(order.weight_kg),
-                "distance_km": str(order.distance_km),
-                "total": str(order.total),
-                "status": order.status.value,
-            },
             ip_address=ip_address,
             request_id=request_id,
         )
-
         await db.commit()
         await db.refresh(order)
 
@@ -1235,6 +1267,225 @@ async def transition_order_status(
     )
 
 
+async def _fetch_order_event_items(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+) -> list[OrderEventItem]:
+    rows = (
+        await db.execute(
+            select(
+                OrderEvent,
+                User.full_name.label("actor_full_name"),
+                User.email.label("actor_email"),
+                User.role.label("actor_role"),
+            )
+            .outerjoin(User, OrderEvent.user_id == User.id)
+            .where(OrderEvent.order_id == order_id)
+            .order_by(
+                OrderEvent.event_at.asc(),
+                OrderEvent.created_at.asc(),
+                OrderEvent.id.asc(),
+            )
+        )
+    ).all()
+
+    return [
+        OrderEventItem(
+            id=ev.id,
+            order_id=ev.order_id,
+            old_status=ev.old_status,
+            new_status=ev.new_status,
+            user_id=ev.user_id,
+            actor_full_name=actor_full_name,
+            actor_email=actor_email,
+            actor_role=(
+                actor_role.value if actor_role is not None else None
+            ),
+            reason=ev.reason,
+            event_at=ev.event_at,
+            created_at=ev.created_at,
+        )
+        for ev, actor_full_name, actor_email, actor_role in rows
+    ]
+
+
+async def get_order_detail(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    actor: User,
+) -> OrderDetailResponse:
+    """Return full order details, pricing/invoice, proof, driver, and history."""
+    driver_user = aliased(User)
+    archived_by_user = aliased(User)
+
+    row = (
+        await db.execute(
+            select(
+                Order,
+                Driver,
+                driver_user.full_name.label("driver_full_name"),
+                driver_user.email.label("driver_email"),
+                archived_by_user.full_name.label("archived_by_full_name"),
+                archived_by_user.email.label("archived_by_email"),
+                Invoice,
+                Proof,
+            )
+            .outerjoin(Driver, Order.driver_id == Driver.id)
+            .outerjoin(driver_user, Driver.user_id == driver_user.id)
+            .outerjoin(archived_by_user, Order.archived_by_id == archived_by_user.id)
+            .outerjoin(Invoice, Invoice.order_id == Order.id)
+            .outerjoin(Proof, Proof.order_id == Order.id)
+            .where(Order.id == order_id)
+        )
+    ).first()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    (
+        order,
+        driver,
+        driver_full_name,
+        driver_email,
+        archived_by_full_name,
+        archived_by_email,
+        invoice,
+        proof,
+    ) = row
+
+    if actor.role == UserRole.DRIVER:
+        actor_driver_id = await db.scalar(
+            select(Driver.id).where(Driver.user_id == actor.id).limit(1)
+        )
+        if actor_driver_id is None or order.driver_id != actor_driver_id:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to view this order.",
+            )
+    elif actor.role not in (UserRole.ADMIN, UserRole.DISPATCHER):
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to view order details.",
+        )
+
+    settings_row = await get_settings(db)
+    events = await _fetch_order_event_items(db, order_id=order.id)
+
+    base_amount = _round_money(Decimal(order.base_amount))
+    distance_amount = _round_money(Decimal(order.distance_amount))
+    weight_amount = _round_money(Decimal(order.weight_amount))
+
+    if invoice is not None:
+        subtotal = _round_money(Decimal(invoice.subtotal))
+        tax_rate = Decimal(invoice.tax_rate).quantize(
+            TAX_RATE_QUANT, rounding=ROUND_HALF_UP
+        )
+        tax_amount = _round_money(Decimal(invoice.tax))
+        final_total = _round_money(Decimal(invoice.total))
+        is_estimate = False
+        pricing_source = "invoice"
+    else:
+        subtotal = _round_money(Decimal(order.total))
+        tax_rate = Decimal(settings_row.tax_rate).quantize(
+            TAX_RATE_QUANT, rounding=ROUND_HALF_UP
+        )
+        tax_amount = _round_money(subtotal * tax_rate)
+        final_total = _round_money(subtotal + tax_amount)
+        is_estimate = True
+        pricing_source = "estimated_from_settings"
+
+    pricing_detail = OrderPricingBreakdown(
+        currency_code=settings_row.currency_code,
+        distance_km=Decimal(order.distance_km).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        ),
+        base_amount=base_amount,
+        distance_amount=distance_amount,
+        weight_kg=Decimal(order.weight_kg).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        ),
+        weight_amount=weight_amount,
+        subtotal=subtotal,
+        tax_rate=tax_rate,
+        tax_amount=tax_amount,
+        final_total=final_total,
+        is_estimate=is_estimate,
+        pricing_source=pricing_source,
+    )
+
+    driver_detail: OrderDriverDetail | None = None
+    if driver is not None and driver_email is not None:
+        driver_detail = OrderDriverDetail(
+            id=driver.id,
+            user_id=driver.user_id,
+            full_name=driver_full_name,
+            email=driver_email,
+            vehicle_type=driver.vehicle_type,
+            vehicle_no=driver.vehicle_no,
+            licence_no=driver.licence_no,
+            status=driver.status,
+            is_verified=driver.is_verified,
+        )
+
+    proof_detail: OrderProofDetail | None = None
+    if proof is not None:
+        ext = Path(proof.file_path).suffix.lstrip(".").lower() or None
+        proof_detail = OrderProofDetail(
+            id=proof.id,
+            receiver_name=proof.receiver_name,
+            proof_type=proof.proof_type,
+            lat=proof.lat,
+            lng=proof.lng,
+            delivered_at=proof.delivered_at,
+            created_at=proof.created_at,
+            has_file=bool(proof.file_path),
+            file_extension=ext,
+        )
+
+    invoice_detail: OrderInvoiceDetail | None = None
+    if invoice is not None:
+        invoice_detail = OrderInvoiceDetail(
+            id=invoice.id,
+            number=invoice.number,
+            subtotal=_round_money(Decimal(invoice.subtotal)),
+            tax_rate=Decimal(invoice.tax_rate).quantize(
+                TAX_RATE_QUANT, rounding=ROUND_HALF_UP
+            ),
+            tax=_round_money(Decimal(invoice.tax)),
+            total=_round_money(Decimal(invoice.total)),
+            paid_at=invoice.paid_at,
+            method=invoice.method,
+            reference=invoice.reference,
+            created_at=invoice.created_at,
+        )
+
+    base_response = _serialize_order_row(
+        order,
+        driver_full_name=driver_full_name,
+        driver_email=driver_email,
+        driver_vehicle_type=driver.vehicle_type if driver is not None else None,
+        driver_vehicle_no=driver.vehicle_no if driver is not None else None,
+        archived_by_full_name=archived_by_full_name,
+        archived_by_email=archived_by_email,
+    )
+
+    return OrderDetailResponse(
+        **base_response.model_dump(
+            exclude={"tax_rate", "tax", "final_total"}
+        ),
+        tax_rate=tax_rate,
+        tax=tax_amount,
+        final_total=final_total,
+        driver=driver_detail,
+        pricing=pricing_detail,
+        proof=proof_detail,
+        invoice=invoice_detail,
+        events=events,
+    )
+
+
 async def list_order_events(
     db: AsyncSession,
     *,
@@ -1260,46 +1511,13 @@ async def list_order_events(
             detail="You do not have permission to view order history.",
         )
 
-    rows = (
-        await db.execute(
-            select(
-                OrderEvent,
-                User.full_name.label("actor_full_name"),
-                User.email.label("actor_email"),
-                User.role.label("actor_role"),
-            )
-            .outerjoin(User, OrderEvent.user_id == User.id)
-            .where(OrderEvent.order_id == order.id)
-            .order_by(
-                OrderEvent.event_at.asc(),
-                OrderEvent.created_at.asc(),
-                OrderEvent.id.asc(),
-            )
-        )
-    ).all()
+    items = await _fetch_order_event_items(db, order_id=order.id)
 
     return OrderEventsResponse(
         order_id=order.id,
         order_number=order.number,
         current_status=order.status,
-        items=[
-            OrderEventItem(
-                id=ev.id,
-                order_id=ev.order_id,
-                old_status=ev.old_status,
-                new_status=ev.new_status,
-                user_id=ev.user_id,
-                actor_full_name=actor_full_name,
-                actor_email=actor_email,
-                actor_role=(
-                    actor_role.value if actor_role is not None else None
-                ),
-                reason=ev.reason,
-                event_at=ev.event_at,
-                created_at=ev.created_at,
-            )
-            for ev, actor_full_name, actor_email, actor_role in rows
-        ],
+        items=items,
     )
 
 
@@ -1336,8 +1554,7 @@ async def update_order(
                 ),
             )
 
-        expected_ver = payload.expected_version or payload.version
-        if expected_ver is not None and order.version != expected_ver:
+        if order.version != payload.expected_version:
             raise HTTPException(
                 status_code=409,
                 detail=(

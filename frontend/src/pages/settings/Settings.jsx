@@ -625,12 +625,15 @@ function Settings() {
     savedForm.time_zone;
 
   return (
-    <div className="settings-page">
-      {/* TOP PAGE HEADER WITH SINGLE GLOBAL EDIT / SAVE+CANCEL */}
-      <header className="settings-header">
-        <div className="settings-header__copy">
-          <div className="settings-header__title-row">
-            <h1 className="settings-header__title">System Settings</h1>
+    <div className="page-shell">
+      {/* TOP PAGE TOOLBAR WITH SINGLE GLOBAL EDIT / SAVE+CANCEL */}
+      <div className="page-toolbar">
+        <div className="page-toolbar__copy">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="page-toolbar__subtitle">
+              Configure company details, regional defaults, pricing rules, and
+              operational preferences.
+            </p>
             <span
               className={`settings-mode-pill ${
                 isEditing
@@ -641,14 +644,10 @@ function Settings() {
               {isEditing ? "Edit Mode" : "Read-Only"}
             </span>
           </div>
-          <p className="settings-header__subtitle">
-            Configure company details, regional defaults, pricing rules, and
-            operational preferences.
-          </p>
         </div>
 
         {isAdmin && (
-          <div className="settings-header__actions">
+          <div className="page-toolbar__actions">
             {!isEditing ? (
               <>
                 <Button
@@ -699,7 +698,7 @@ function Settings() {
             )}
           </div>
         )}
-      </header>
+      </div>
 
       <form
         id="global-settings-form"
@@ -1068,7 +1067,7 @@ function Settings() {
         description="You have unsaved changes across system settings. Leaving edit mode now will restore the previously saved values."
         size="small"
         footer={
-          <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end">
+          <>
             <Button
               type="button"
               variant="secondary"
@@ -1079,7 +1078,7 @@ function Settings() {
             <Button type="button" variant="danger" onClick={finalizeDiscard}>
               Discard Changes
             </Button>
-          </div>
+          </>
         }
       >
         <p className="text-xs leading-relaxed text-slate-600">

@@ -372,7 +372,7 @@ describe("Orders Listing (OR-3) & Status Management (OR-5)", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 
-    // Cancelled More menu contains Archive Order and History
+    // Cancelled More menu contains Archive Order without duplicating History
     const moreCancelledBtns = screen.getAllByRole("button", {
       name: /More actions for ORD-20261222-0006/i,
     });
@@ -382,8 +382,13 @@ describe("Orders Listing (OR-3) & Status Management (OR-5)", () => {
       within(cancelMenu).getByRole("menuitem", { name: "Archive Order" }),
     ).toBeInTheDocument();
     expect(
-      within(cancelMenu).getByRole("menuitem", { name: "History" }),
-    ).toBeInTheDocument();
+      within(cancelMenu).queryByRole("menuitem", { name: "History" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", {
+        name: /View history for ORD-20261222-0006/i,
+      }).length,
+    ).toBeGreaterThanOrEqual(1);
     fireEvent.keyDown(document, { key: "Escape" });
     unmount();
 
@@ -605,6 +610,61 @@ describe("Orders Listing (OR-3) & Status Management (OR-5)", () => {
       expect(
         screen.getByText(/ORD-20261222-0001 updated cleanly/i),
       ).toBeInTheDocument();
+    });
+
+    // Edit Pending Order shows "Not pinned" when coordinates are cleared and displays 409 Conflict banner
+    updateOrderSpy.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          error: {
+            message:
+              "Order was modified by another request. Refresh and try again.",
+          },
+        },
+      },
+    });
+    fireEvent.click(
+      screen.getAllByRole("button", {
+        name: /More actions for ORD-20261222-0001/i,
+      })[0],
+    );
+    const conflictMenu = await screen.findByRole("menu");
+    fireEvent.click(
+      within(conflictMenu).getByRole("menuitem", { name: "Edit Order" }),
+    );
+    const conflictDialog = await screen.findByRole("dialog");
+    fireEvent.change(within(conflictDialog).getByLabelText(/Pickup Address/i), {
+      target: { value: "Cleared Street" },
+    });
+    expect(within(conflictDialog).getByText(/Not pinned/i)).toBeInTheDocument();
+    fireEvent.change(within(conflictDialog).getByLabelText(/Pickup Address/i), {
+      target: { value: "FC Road, Pune" },
+    });
+    fireEvent.click(within(conflictDialog).getByRole("button", { name: /Cancel/i }));
+
+    // Re-open with original coords and submit to verify 409 Conflict recovery banner
+    fireEvent.click(
+      screen.getAllByRole("button", {
+        name: /More actions for ORD-20261222-0001/i,
+      })[0],
+    );
+    const conflictMenu2 = await screen.findByRole("menu");
+    fireEvent.click(
+      within(conflictMenu2).getByRole("menuitem", { name: "Edit Order" }),
+    );
+    const conflictDialog2 = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(conflictDialog2).getByRole("button", { name: /Save Changes/i }),
+    );
+    expect(
+      await within(conflictDialog2).findByText(/Update Conflict Detected/i),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(conflictDialog2).getByRole("button", { name: /Close & Refresh/i }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
     // Partial selection shows indeterminate Select All + mixed-status disables Archive Selected

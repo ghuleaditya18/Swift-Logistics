@@ -4,11 +4,21 @@ import json
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.datastructures import UploadFile
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.core.database import get_db
 from app.core.dependencies import require_roles
@@ -26,6 +36,8 @@ from app.providers.geocoding_provider import (
 from app.schemas.orders import (
     AddressSearchResponse,
     AddressSuggestionItem,
+    CsvImportConfirmResponse,
+    CsvImportPreviewResponse,
     CustomerLookupResponse,
     DriverOptionsResponse,
     LocationConfigResponse,
@@ -33,6 +45,7 @@ from app.schemas.orders import (
     OrderBulkArchiveRequest,
     OrderBulkArchiveResponse,
     OrderCreate,
+    OrderDetailResponse,
     OrderEventsResponse,
     OrderListResponse,
     OrderQuoteRequest,
@@ -43,7 +56,7 @@ from app.schemas.orders import (
     OrderUpdate,
     ReverseGeocodeResponse,
 )
-from app.services import orders_service
+from app.services import order_import_service, orders_service
 from app.services.audit_service import extract_request_metadata
 
 
@@ -207,6 +220,95 @@ async def reverse_geocode_location(
     )
 
 
+async def _read_csv_upload_bytes(file: UploadFile) -> bytes:
+    return await file.read(order_import_service.MAX_CSV_FILE_BYTES + 1)
+
+
+@router.post(
+    "/import/preview",
+    response_model=CsvImportPreviewResponse,
+)
+async def preview_orders_csv_import(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(staff_required),
+    distance_service: DistanceService = Depends(get_distance_service),
+):
+    raw_bytes = await _read_csv_upload_bytes(file)
+    return await order_import_service.preview_csv_import(
+        db=db,
+        filename=file.filename,
+        content_type=file.content_type,
+        raw_bytes=raw_bytes,
+        actor=current_user,
+        distance_service=distance_service,
+    )
+
+
+@router.post(
+    "/import/confirm",
+    response_model=CsvImportConfirmResponse,
+)
+async def confirm_orders_csv_import(
+    request: Request,
+    file: UploadFile = File(...),
+    expected_checksum: str | None = Form(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(staff_required),
+    distance_service: DistanceService = Depends(get_distance_service),
+):
+    raw_bytes = await _read_csv_upload_bytes(file)
+    ip_address, request_id = extract_request_metadata(request)
+    return await order_import_service.confirm_csv_import(
+        db=db,
+        filename=file.filename,
+        content_type=file.content_type,
+        raw_bytes=raw_bytes,
+        actor=current_user,
+        expected_checksum=expected_checksum,
+        distance_service=distance_service,
+        ip_address=ip_address,
+        request_id=request_id,
+    )
+
+
+@router.post(
+    "/import",
+    response_model=CsvImportPreviewResponse | CsvImportConfirmResponse,
+)
+async def import_orders_csv(
+    request: Request,
+    file: UploadFile = File(...),
+    dry_run: bool = Query(True),
+    expected_checksum: str | None = Form(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(staff_required),
+    distance_service: DistanceService = Depends(get_distance_service),
+):
+    raw_bytes = await _read_csv_upload_bytes(file)
+    if dry_run:
+        return await order_import_service.preview_csv_import(
+            db=db,
+            filename=file.filename,
+            content_type=file.content_type,
+            raw_bytes=raw_bytes,
+            actor=current_user,
+            distance_service=distance_service,
+        )
+    ip_address, request_id = extract_request_metadata(request)
+    return await order_import_service.confirm_csv_import(
+        db=db,
+        filename=file.filename,
+        content_type=file.content_type,
+        raw_bytes=raw_bytes,
+        actor=current_user,
+        expected_checksum=expected_checksum,
+        distance_service=distance_service,
+        ip_address=ip_address,
+        request_id=request_id,
+    )
+
+
 @router.post(
     "",
     response_model=OrderResponse,
@@ -265,7 +367,7 @@ async def _parse_status_update_request(
                     raw_data[key] = text_val
 
         upload = form.get("proof_file") or form.get("file")
-        if isinstance(upload, UploadFile):
+        if isinstance(upload, StarletteUploadFile):
             proof_filename = upload.filename
             proof_content_type = upload.content_type
             proof_bytes = await upload.read(
@@ -408,6 +510,22 @@ async def restore_order(
         actor=current_user,
         ip_address=ip_address,
         request_id=request_id,
+    )
+
+
+@router.get(
+    "/{order_id}",
+    response_model=OrderDetailResponse,
+)
+async def get_order_detail(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(order_access_required),
+):
+    return await orders_service.get_order_detail(
+        db=db,
+        order_id=order_id,
+        actor=current_user,
     )
 
 

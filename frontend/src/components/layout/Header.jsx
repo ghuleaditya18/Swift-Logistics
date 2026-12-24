@@ -6,7 +6,18 @@ import {
   ChevronDown,
   Settings as SettingsIcon,
   LogOut,
+  Sun,
+  Moon,
+  Monitor,
 } from "lucide-react";
+
+import { useTheme } from "../../context/themeUtils";
+
+const THEME_OPTIONS = [
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
+];
 
 function getInitials(fullName, email, roleName) {
   const trimmedName = String(fullName || "").trim();
@@ -29,11 +40,11 @@ function Header({
   userEmail = "",
   role = "",
   title = "Dashboard",
-  breadcrumb,
   onLogout,
   loggingOut = false,
 }) {
   const navigate = useNavigate();
+  const { theme, resolvedTheme, setTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -67,37 +78,51 @@ function Header({
     };
   }, [menuOpen]);
 
+  const handleToggleQuickTheme = () => {
+    setTheme(resolvedTheme === "dark" ? "light" : "dark");
+  };
+
   return (
     <header className="app-header">
       <div className="app-header__left">
-        {/* Mobile sidebar toggle */}
         <button
           type="button"
           className="app-header__mobile-menu"
           onClick={onMenuClick}
           aria-label="Open navigation"
         >
-          <Menu size={23} />
+          <Menu size={22} />
         </button>
 
-        <div className="app-header__heading">
-          <h1>{title}</h1>
-
-          <p>Swift Logistics / {breadcrumb || title}</p>
-        </div>
+        {title && (
+          <div className="app-header__heading">
+            <h1>{title}</h1>
+          </div>
+        )}
       </div>
 
       <div className="app-header__right">
         <button
           type="button"
           className="app-header__icon-button"
-          aria-label="Notifications"
-          onClick={() => {
-            if (role === "admin") navigate("/notifications");
-          }}
+          onClick={handleToggleQuickTheme}
+          aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} mode`}
+          title={`Theme: ${theme.charAt(0).toUpperCase() + theme.slice(1)} (click to toggle)`}
         >
-          <Bell size={20} />
+          {resolvedTheme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
         </button>
+
+        {role === "admin" && (
+          <button
+            type="button"
+            className="app-header__icon-button"
+            aria-label="Notifications"
+            title="Notifications"
+            onClick={() => navigate("/notifications")}
+          >
+            <Bell size={19} />
+          </button>
+        )}
 
         <div className="relative" ref={menuRef}>
           <button
@@ -126,7 +151,7 @@ function Header({
           {menuOpen && (
             <div
               role="menu"
-              className="absolute right-0 z-50 mt-2 w-60 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg"
+              className="absolute right-0 z-50 mt-2 w-64 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg"
             >
               <div className="border-b border-slate-100 px-3.5 py-2.5">
                 <p className="truncate text-xs font-semibold text-[#111A33]">
@@ -142,6 +167,38 @@ function Header({
                 )}
               </div>
 
+              <div className="border-b border-slate-100 px-3.5 py-2.5">
+                <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                  Appearance
+                </p>
+                <div
+                  role="group"
+                  aria-label="Appearance mode"
+                  className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1"
+                >
+                  {THEME_OPTIONS.map((opt) => {
+                    const Icon = opt.icon;
+                    const active = theme === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setTheme(opt.value)}
+                        aria-pressed={active}
+                        className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                          active
+                            ? "bg-[#3144D3] text-white shadow-2xs"
+                            : "text-slate-600 hover:text-[#111A33]"
+                        }`}
+                      >
+                        <Icon size={12} aria-hidden="true" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {role === "admin" && (
                 <button
                   type="button"
@@ -153,7 +210,7 @@ function Header({
                   className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
                 >
                   <SettingsIcon size={15} className="text-slate-500" />
-                  Account &amp; System Settings
+                  Settings
                 </button>
               )}
 

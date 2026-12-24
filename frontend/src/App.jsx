@@ -9,6 +9,7 @@ import {
 import { ShieldAlert } from "lucide-react";
 
 import { AuthProvider } from "./context/AuthContext.jsx";
+import { ThemeProvider } from "./context/ThemeContext.jsx";
 import { getDefaultRouteForRole, useAuth } from "./context/useAuth.js";
 import AppLayout from "./components/layout/AppLayout";
 import Button from "./components/common/Button";
@@ -17,6 +18,7 @@ import Dashboard from "./pages/dashboard/Dashboard";
 import Users from "./pages/users/Users";
 import Drivers from "./pages/drivers/Drivers";
 import Orders from "./pages/orders/Orders";
+import OrderDetails from "./pages/orders/OrderDetails";
 import NewOrder from "./pages/orders/NewOrder";
 import Settings from "./pages/settings/Settings";
 import AuditLog from "./pages/auditLog/AuditLog";
@@ -136,8 +138,9 @@ function ModulePlaceholder() {
 
 function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/login" element={<PublicOnlyLoginRoute />} />
           <Route path="/" element={<RootRedirect />} />
@@ -172,6 +175,15 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
                   <NewOrder />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/orders/:id"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "dispatcher", "driver"]}>
+                  <OrderDetails />
                 </ProtectedRoute>
               }
             />
@@ -286,6 +298,7 @@ function App() {
         </Routes>
       </BrowserRouter>
     </AuthProvider>
+    </ThemeProvider>
   );
 }
 

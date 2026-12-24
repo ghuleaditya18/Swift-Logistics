@@ -5,6 +5,11 @@ export const getOrders = async (params = {}) => {
   return response.data;
 };
 
+export const getOrderDetail = async (orderId) => {
+  const response = await api.get(`/orders/${orderId}`);
+  return response.data;
+};
+
 export const getOrderDrivers = async (params = {}) => {
   const response = await api.get("/orders/drivers", { params });
   return response.data;
@@ -77,5 +82,26 @@ export const reverseGeocodeLocation = async (lat, lon) => {
 
 export const getLocationConfig = async () => {
   const response = await api.get("/orders/locations/config");
+  return response.data;
+};
+
+export const previewOrdersCsv = async (file) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await api.post("/orders/import/preview", formData, {
+    timeout: 60000,
+  });
+  return response.data;
+};
+
+export const confirmOrdersCsv = async (file, expectedChecksum = "") => {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (expectedChecksum) {
+    formData.append("expected_checksum", expectedChecksum);
+  }
+  const response = await api.post("/orders/import/confirm", formData, {
+    timeout: 60000,
+  });
   return response.data;
 };

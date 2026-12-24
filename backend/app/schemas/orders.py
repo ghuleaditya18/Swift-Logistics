@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from email_validator import EmailNotValidError, validate_email
@@ -143,8 +144,7 @@ class OrderUpdate(BaseModel):
         default=None, ge=Decimal("0.1"), le=Decimal("1000")
     )
     instructions: str | None = Field(default=None, max_length=1000)
-    expected_version: int | None = Field(default=None, ge=1)
-    version: int | None = Field(default=None, ge=1)
+    expected_version: int = Field(ge=1)
 
     @field_validator(
         "customer_name",
@@ -441,3 +441,125 @@ class ReverseGeocodeResponse(BaseModel):
 class LocationConfigResponse(BaseModel):
     country_code: str
     region_codes: list[str]
+
+
+class OrderDriverDetail(BaseModel):
+    id: UUID
+    user_id: UUID
+    full_name: str | None = None
+    email: str
+    vehicle_type: VehicleType
+    vehicle_no: str
+    licence_no: str
+    status: DriverStatus
+    is_verified: bool
+
+
+class OrderPricingBreakdown(BaseModel):
+    currency_code: str
+    distance_km: Decimal
+    base_amount: Decimal
+    distance_amount: Decimal
+    weight_kg: Decimal
+    weight_amount: Decimal
+    subtotal: Decimal
+    tax_rate: Decimal
+    tax_amount: Decimal
+    final_total: Decimal
+    is_estimate: bool
+    pricing_source: str
+
+
+class OrderProofDetail(BaseModel):
+    id: UUID
+    receiver_name: str
+    proof_type: ProofType
+    lat: Decimal | None = None
+    lng: Decimal | None = None
+    delivered_at: datetime
+    created_at: datetime
+    has_file: bool
+    file_extension: str | None = None
+
+
+class OrderInvoiceDetail(BaseModel):
+    id: UUID
+    number: str
+    subtotal: Decimal
+    tax_rate: Decimal
+    tax: Decimal
+    total: Decimal
+    paid_at: datetime | None = None
+    method: str | None = None
+    reference: str | None = None
+    created_at: datetime
+
+
+class OrderDetailResponse(OrderResponse):
+    driver: OrderDriverDetail | None = None
+    pricing: OrderPricingBreakdown
+    proof: OrderProofDetail | None = None
+    invoice: OrderInvoiceDetail | None = None
+    events: list[OrderEventItem] = Field(default_factory=list)
+
+
+class CsvImportRowPreview(BaseModel):
+    row_number: int
+    status: Literal["valid", "invalid", "duplicate"]
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    customer_email: str | None = None
+    pickup_address: str | None = None
+    drop_address: str | None = None
+    category: str | None = None
+    weight_kg: Decimal | None = None
+    distance_km: Decimal | None = None
+    subtotal: Decimal | None = None
+    tax: Decimal | None = None
+    final_total: Decimal | None = None
+    currency_code: str | None = None
+    errors: list[str] = Field(default_factory=list)
+    duplicate_of: str | None = None
+
+
+class CsvImportPreviewResponse(BaseModel):
+    filename: str
+    checksum: str
+    total_rows: int
+    valid_count: int
+    invalid_count: int
+    duplicate_count: int
+    estimated_subtotal: Decimal
+    estimated_tax: Decimal
+    estimated_final_total: Decimal
+    currency_code: str
+    rows: list[CsvImportRowPreview]
+
+
+class CsvImportRowResult(BaseModel):
+    row_number: int
+    status: Literal["imported", "invalid", "duplicate", "failed"]
+    order_id: UUID | None = None
+    order_number: str | None = None
+    tracking_code: str | None = None
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    subtotal: Decimal | None = None
+    final_total: Decimal | None = None
+    errors: list[str] = Field(default_factory=list)
+    duplicate_of: str | None = None
+
+
+class CsvImportConfirmResponse(BaseModel):
+    filename: str
+    checksum: str
+    total_rows: int
+    valid_count: int
+    invalid_count: int
+    duplicate_count: int
+    imported_count: int
+    failed_count: int
+    skipped_duplicate_count: int
+    currency_code: str
+    imported_orders: list[OrderResponse]
+    row_results: list[CsvImportRowResult]

@@ -16,6 +16,7 @@ import {
 
 import DataTable from "../../components/common/DataTable";
 import Button from "../../components/common/Button";
+import SummaryCard from "../../components/common/SummaryCard";
 import { useAuth } from "../../context/useAuth";
 import { getUsers } from "../../api/users";
 import { getAuditLogs } from "../../api/auditLog";
@@ -49,7 +50,7 @@ const DISPATCHER_MODULES = [
   },
   {
     title: "Reports",
-    description: "Monitor operational delivery metrics and SLA performance.",
+    description: "Monitor delivery performance and operational trends.",
     path: "/reports",
     icon: BarChart3,
     accentClass: "bg-purple-50 text-purple-700",
@@ -59,50 +60,26 @@ const DISPATCHER_MODULES = [
 const ADMIN_SHORTCUTS = [
   {
     title: "Users Management",
-    description: "Create, update, and manage staff and driver accounts.",
+    description: "Manage staff, dispatcher, and driver accounts.",
     path: "/users",
     icon: UsersIcon,
     accentClass: "bg-blue-50 text-[#3144D3]",
   },
   {
     title: "System Settings",
-    description: "Configure company profile, regional rules, pricing, and switches.",
+    description: "Configure company profile, regional rules, and pricing.",
     path: "/settings",
     icon: SettingsIcon,
     accentClass: "bg-amber-50 text-amber-700",
   },
   {
     title: "Audit Log",
-    description: "Review tracked changes across Settings, Users, and Drivers.",
+    description: "Review tracked changes across settings, users, and drivers.",
     path: "/audit-log",
     icon: ClipboardList,
     accentClass: "bg-purple-50 text-purple-700",
   },
 ];
-
-function KpiCard({ title, value, icon: Icon, cardClass, iconClass, loading }) {
-  return (
-    <article
-      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-3 shadow-2xs transition-shadow hover:shadow-xs sm:px-4 sm:py-3.5 ${cardClass}`}
-    >
-      <div className="min-w-0">
-        <p className="truncate text-[11px] font-medium text-slate-600 sm:text-xs">
-          {title}
-        </p>
-        <p className="mt-0.5 text-lg font-bold leading-tight tracking-tight text-[#111A33] sm:text-2xl">
-          {loading ? "—" : (value ?? 0)}
-        </p>
-      </div>
-
-      <div
-        aria-hidden="true"
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${iconClass}`}
-      >
-        <Icon size={19} strokeWidth={2} />
-      </div>
-    </article>
-  );
-}
 
 function Dashboard() {
   const navigate = useNavigate();
@@ -170,7 +147,6 @@ function Dashboard() {
     };
   }, [isAdmin, reloadKey]);
 
-  const roleLabel = formatFieldLabel(role || "staff");
   const shortcuts = isAdmin ? ADMIN_SHORTCUTS : DISPATCHER_MODULES;
 
   const recentColumns = [
@@ -229,39 +205,41 @@ function Dashboard() {
   return (
     <section
       aria-labelledby="dashboard-heading"
-      className="w-full space-y-5 px-4 py-4 lg:px-7 lg:py-5"
+      className="page-shell"
     >
       {/* HEADER INTRO */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#3144D3]">
-            {roleLabel} Workspace
-          </p>
+      <div className="page-toolbar">
+        <div className="page-toolbar__copy">
           <h2
             id="dashboard-heading"
-            className="mt-0.5 text-xl font-bold tracking-tight text-[#111A33] sm:text-2xl"
+            className="text-lg font-bold tracking-tight text-[#111A33] sm:text-xl"
           >
             Welcome to Swift Logistics
           </h2>
-          
+          <p className="page-toolbar__subtitle mt-0.5">
+            {isAdmin
+              ? "Monitor user accounts, system configuration, and recent operational activity."
+              : "Coordinate active shipments, fleet routes, invoices, and operational reports."}
+          </p>
         </div>
 
         {isAdmin && (
-          <Button
-            size="small"
-            variant="secondary"
-            disabled={loading}
-            onClick={() => {
-              setLoading(true);
-              setError("");
-              setReloadKey((prev) => prev + 1);
-            }}
-            aria-label="Refresh dashboard summary"
-            className="self-start sm:self-auto"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            Refresh
-          </Button>
+          <div className="page-toolbar__actions">
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={loading}
+              onClick={() => {
+                setLoading(true);
+                setError("");
+                setReloadKey((prev) => prev + 1);
+              }}
+              aria-label="Refresh dashboard summary"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              <span>Refresh</span>
+            </Button>
+          </div>
         )}
       </div>
 
@@ -276,48 +254,44 @@ function Dashboard() {
 
       {/* ADMIN LIVE KPI CARDS */}
       {isAdmin && (
-        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-          <KpiCard
+        <div className="summary-grid">
+          <SummaryCard
             title="Total Users"
             value={userSummary.total_users}
             icon={UsersIcon}
             loading={loading}
-            cardClass="border-[#E2E8FF] bg-[#F5F7FF]"
-            iconClass="bg-[#E5EBFF] text-[#3144D3]"
+            tone="blue"
           />
 
-          <KpiCard
+          <SummaryCard
             title="Drivers"
             value={userSummary.drivers}
             icon={Truck}
             loading={loading}
-            cardClass="border-[#D8F5E1] bg-[#F0FDF4]"
-            iconClass="bg-[#DCFCE7] text-[#16A34A]"
+            tone="emerald"
           />
 
-          <KpiCard
+          <SummaryCard
             title="Dispatchers"
             value={userSummary.dispatchers}
             icon={Headset}
             loading={loading}
-            cardClass="border-[#EAE4FF] bg-[#F6F4FF]"
-            iconClass="bg-[#EDE9FE] text-[#7C3AED]"
+            tone="indigo"
           />
 
-          <KpiCard
+          <SummaryCard
             title="Audit Logs"
             value={auditSummary.total_activities}
             icon={ClipboardList}
             loading={loading}
-            cardClass="border-[#FDEFC7] bg-[#FFFBEB]"
-            iconClass="bg-[#FEF3C7] text-[#D97706]"
+            tone="amber"
           />
         </div>
       )}
 
       {/* WORKSPACE MODULES */}
       <div
-        className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 ${
+        className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
           isAdmin ? "lg:grid-cols-3" : "lg:grid-cols-4"
         }`}
       >
@@ -329,26 +303,28 @@ function Dashboard() {
               key={module.path}
               type="button"
               onClick={() => navigate(module.path)}
-              className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-left shadow-2xs transition hover:border-[#3144D3]/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] sm:p-5"
+              className="group flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200 bg-white p-4 text-left shadow-2xs transition hover:border-[#3144D3]/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
             >
-              <div>
-                <div
-                  aria-hidden="true"
-                  className={`mb-3.5 inline-flex rounded-lg p-2.5 ${module.accentClass}`}
-                >
-                  <Icon size={20} />
+              <div className="space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${module.accentClass}`}
+                  >
+                    <Icon size={17} />
+                  </span>
+
+                  <h3 className="text-sm font-bold text-[#111A33]">
+                    {module.title}
+                  </h3>
                 </div>
 
-                <h3 className="text-sm font-bold text-[#111A33] sm:text-base">
-                  {module.title}
-                </h3>
-
-                <p className="mt-1 text-xs leading-5 text-slate-500 sm:text-sm">
+                <p className="text-xs leading-5 text-slate-500">
                   {module.description}
                 </p>
               </div>
 
-              <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#3144D3] transition-transform group-hover:translate-x-0.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#3144D3] transition-transform group-hover:translate-x-0.5">
                 Open {module.title}
                 <ArrowRight size={14} aria-hidden="true" />
               </span>
@@ -363,7 +339,7 @@ function Dashboard() {
           aria-labelledby="recent-activity-heading"
           className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5">
             <div>
               <h3
                 id="recent-activity-heading"
@@ -372,7 +348,7 @@ function Dashboard() {
                 Recent System Activity
               </h3>
               <p className="text-xs text-slate-500">
-                Latest persisted actions from the PostgreSQL audit log.
+                Recent activities recorded in the system.
               </p>
             </div>
 
@@ -395,13 +371,13 @@ function Dashboard() {
           />
         </section>
       ) : (
-        <section className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center sm:p-8">
-          <h3 className="text-base font-semibold text-[#111A33]">
+        <section className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-center sm:p-6">
+          <h3 className="text-sm font-semibold text-[#111A33]">
             Dispatch Operations Queue
           </h3>
-          <p className="mx-auto mt-1.5 max-w-lg text-xs leading-5 text-slate-500 sm:text-sm">
-            Live order metrics and dispatch assignments will populate here as
-            the Orders and Tracking APIs are connected.
+          <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-slate-500">
+            Use the shortcuts above to review active orders, monitor live fleet
+            routes, inspect invoices, and view operational reports.
           </p>
         </section>
       )}

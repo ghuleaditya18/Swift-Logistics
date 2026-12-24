@@ -9,8 +9,6 @@ import {
   CheckCircle2,
   Clock,
   RotateCcw,
-  ChevronLeft,
-  ChevronRight,
   Eye,
   EyeOff,
 } from "lucide-react";
@@ -18,6 +16,8 @@ import {
 import DataTable from "../../components/common/DataTable";
 import Dialog from "../../components/common/Dialog";
 import Button from "../../components/common/Button";
+import SummaryCard from "../../components/common/SummaryCard";
+import PaginationBar from "../../components/common/PaginationBar";
 import { SelectInput, TextInput } from "../../components/common/FormField";
 import { getDrivers, updateDriver } from "../../api/drivers";
 import { createUser } from "../../api/users";
@@ -25,7 +25,6 @@ import {
   extractApiErrors,
   formatFieldLabel,
   getErrorMessage,
-  getPageNumbers,
   validateEmailInput,
 } from "../../utils/formatters";
 
@@ -100,29 +99,6 @@ function VerificationBadge({ verified }) {
       )}
       <span>{verified ? "Verified" : "Unverified"}</span>
     </span>
-  );
-}
-
-function SummaryCard({ title, value, icon: Icon, cardClass, iconClass }) {
-  return (
-    <div
-      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 shadow-2xs sm:px-4 sm:py-3 ${cardClass}`}
-    >
-      <div className="min-w-0">
-        <p className="truncate text-[11px] font-medium text-slate-600 sm:text-xs">
-          {title}
-        </p>
-        <h3 className="mt-0.5 text-lg font-bold leading-tight text-[#111A33] sm:text-2xl">
-          {value ?? 0}
-        </h3>
-      </div>
-      <div
-        aria-hidden="true"
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${iconClass}`}
-      >
-        <Icon size={18} />
-      </div>
-    </div>
   );
 }
 
@@ -417,7 +393,7 @@ function Drivers() {
     },
     {
       key: "licence_no",
-      label: "Licence No.",
+      label: "Licence Number",
       width: "16%",
       render: (val) => (
         <span className="font-mono text-xs text-slate-700">{val}</span>
@@ -456,6 +432,7 @@ function Drivers() {
             size="small"
             variant="secondary"
             onClick={() => handleToggleVerify(drv)}
+            className="h-8! min-h-8! px-2.5! text-xs!"
           >
             {drv.is_verified ? "Unverify" : "Verify"}
           </Button>
@@ -463,7 +440,8 @@ function Drivers() {
             type="button"
             onClick={() => openEditModal(drv)}
             aria-label={`Edit ${drv.full_name || drv.email}`}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
+            title="Edit Driver"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
           >
             <Pencil size={14} aria-hidden="true" />
           </button>
@@ -472,24 +450,22 @@ function Drivers() {
     },
   ];
 
-  const startRecord = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const endRecord = Math.min(page * PAGE_SIZE, total);
-  const pageNumbers = getPageNumbers(page, pages);
-
   return (
-    <div className="w-full space-y-3 px-4 py-3 lg:px-7 lg:py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-[#111A33]">Drivers</h1>
-          <p className="text-[13px] text-slate-500">
-            Manage driver profiles, vehicle registrations, availability, and verification status.
+    <div className="page-shell">
+      <div className="page-toolbar">
+        <div className="page-toolbar__copy">
+          <p className="page-toolbar__subtitle">
+            Manage driver profiles, vehicle registrations, availability, and
+            verification status.
           </p>
         </div>
 
-        <Button size="small" onClick={openCreateModal}>
-          <Plus size={15} aria-hidden="true" />
-          <span>Add Driver</span>
-        </Button>
+        <div className="page-toolbar__actions">
+          <Button size="small" onClick={openCreateModal}>
+            <Plus size={15} aria-hidden="true" />
+            <span>Add Driver</span>
+          </Button>
+        </div>
       </div>
 
       {success && (
@@ -518,39 +494,35 @@ function Drivers() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+      <div className="summary-grid">
         <SummaryCard
           title="Total Drivers"
           value={summary.total_drivers}
           icon={Truck}
-          cardClass="border-[#E2E8FF] bg-[#F5F7FF]"
-          iconClass="bg-[#E5EBFF] text-[#3144D3]"
+          tone="blue"
         />
         <SummaryCard
           title="Available"
           value={summary.available}
           icon={CheckCircle2}
-          cardClass="border-[#D8F5E1] bg-[#F0FDF4]"
-          iconClass="bg-[#DCFCE7] text-[#16A34A]"
+          tone="emerald"
         />
         <SummaryCard
           title="Verified"
           value={summary.verified}
           icon={ShieldCheck}
-          cardClass="border-[#DCE7FF] bg-[#F0F5FF]"
-          iconClass="bg-[#E0EAFF] text-[#2563EB]"
+          tone="indigo"
         />
         <SummaryCard
           title="Unverified"
           value={summary.unverified}
           icon={Clock}
-          cardClass="border-[#FDEFC7] bg-[#FFFBEB]"
-          iconClass="bg-[#FEF3C7] text-[#D97706]"
+          tone="amber"
         />
       </div>
 
       {/* Filters */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+      <div className="filter-card">
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search
@@ -562,13 +534,13 @@ function Drivers() {
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search by driver name, email, vehicle or licence..."
+              placeholder="Search by driver name, email, vehicle, or licence..."
               aria-label="Search drivers"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-[#111A33] outline-none focus:border-[#3144D3]"
+              className="filter-control filter-control--search w-full"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
             <select
               value={statusFilter}
               onChange={(e) => {
@@ -576,7 +548,7 @@ function Drivers() {
                 setPage(1);
               }}
               aria-label="Filter by driver status"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none focus:border-[#3144D3]"
+              className="filter-control w-full min-w-0 sm:w-36"
             >
               <option value="">All Statuses</option>
               {DRIVER_STATUS_OPTIONS.map((opt) => (
@@ -593,7 +565,7 @@ function Drivers() {
                 setPage(1);
               }}
               aria-label="Filter by vehicle type"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none focus:border-[#3144D3]"
+              className="filter-control w-full min-w-0 sm:w-36"
             >
               <option value="">All Vehicles</option>
               {VEHICLE_OPTIONS.map((opt) => (
@@ -610,17 +582,19 @@ function Drivers() {
                 setPage(1);
               }}
               aria-label="Filter by verification"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] text-slate-700 outline-none focus:border-[#3144D3]"
+              className="filter-control w-full min-w-0 sm:w-40"
             >
               <option value="">All Verification</option>
               <option value="true">Verified</option>
               <option value="false">Unverified</option>
             </select>
 
-            <Button variant="secondary" size="small" onClick={resetFilters}>
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Reset</span>
-            </Button>
+            <div className="col-span-2 flex justify-end sm:col-span-1">
+              <Button variant="secondary" size="small" onClick={resetFilters}>
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>Reset</span>
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -696,51 +670,17 @@ function Drivers() {
           />
         </div>
 
-        <div className="flex flex-col items-center justify-between gap-2.5 border-t border-slate-200 px-3.5 py-2.5 sm:flex-row">
-          <p className="text-xs text-slate-500">
-            Showing{" "}
-            <span className="font-semibold text-[#111A33]">
-              {startRecord}–{endRecord}
-            </span>{" "}
-            of <span className="font-semibold text-[#111A33]">{total}</span>{" "}
-            drivers
-          </p>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => p - 1)}
-              aria-label="Previous page"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 disabled:opacity-40"
-            >
-              <ChevronLeft size={14} />
-            </button>
-            {pageNumbers.map((num) => (
-              <button
-                key={num}
-                type="button"
-                disabled={loading}
-                onClick={() => setPage(num)}
-                className={`h-8 min-w-[28px] rounded-md border px-2 text-xs font-semibold ${
-                  num === page
-                    ? "border-[#3144D3] bg-[#3144D3] text-white"
-                    : "border-slate-200 bg-white text-slate-600"
-                }`}
-              >
-                {num}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={page >= pages || loading}
-              onClick={() => setPage((p) => p + 1)}
-              aria-label="Next page"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 disabled:opacity-40"
-            >
-              <ChevronRight size={14} />
-            </button>
-          </div>
-        </div>
+        <PaginationBar
+          total={total}
+          page={page}
+          pageSize={PAGE_SIZE}
+          totalPages={pages}
+          itemLabel="drivers"
+          loading={loading}
+          onPageChange={setPage}
+          showPageCount
+          navAriaLabel="Drivers pagination"
+        />
       </section>
 
       {/* Add Driver Dialog */}
@@ -751,7 +691,7 @@ function Drivers() {
         description="Create a linked driver user account and vehicle profile."
         size="medium"
         footer={
-          <div className="flex justify-end gap-2">
+          <>
             <Button
               variant="secondary"
               disabled={saving}
@@ -762,7 +702,7 @@ function Drivers() {
             <Button type="submit" form="create-driver-form" loading={saving}>
               Create Driver
             </Button>
-          </div>
+          </>
         }
       >
         <form
@@ -891,7 +831,7 @@ function Drivers() {
         description="Update linked user identity, vehicle details, and verification status."
         size="medium"
         footer={
-          <div className="flex justify-end gap-2">
+          <>
             <Button
               variant="secondary"
               disabled={saving}
@@ -902,7 +842,7 @@ function Drivers() {
             <Button type="submit" form="edit-driver-form" loading={saving}>
               Save Changes
             </Button>
-          </div>
+          </>
         }
       >
         <form

@@ -9,7 +9,7 @@ import "./layout.css";
 
 const pageTitles = {
   "/dashboard": "Dashboard",
-  "/orders": "Orders",
+  "/orders": "",
   "/orders/new": "New Order",
   "/live-map": "Live Map",
   "/drivers": "Drivers",
@@ -24,6 +24,26 @@ const pageTitles = {
   "/location": "Location Sharing",
 };
 
+const DEFAULT_SIDEBAR_WIDTH = 260;
+const MIN_SIDEBAR_WIDTH = 220;
+const MAX_SIDEBAR_WIDTH = 360;
+const SIDEBAR_WIDTH_KEY = "swift-sidebar-width";
+
+function parseSavedSidebarWidth() {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (raw === null || raw.trim() === "") return DEFAULT_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_SIDEBAR_WIDTH;
+    return Math.min(
+      MAX_SIDEBAR_WIDTH,
+      Math.max(MIN_SIDEBAR_WIDTH, Math.round(parsed)),
+    );
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
 function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -34,16 +54,21 @@ function AppLayout() {
     return localStorage.getItem("swift-sidebar-collapsed") === "true";
   });
 
+  const [sidebarWidth, setSidebarWidth] = useState(parseSavedSidebarWidth);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  // Save sidebar preference.
+  // Save sidebar preferences.
   useEffect(() => {
     localStorage.setItem(
       "swift-sidebar-collapsed",
       String(collapsed),
     );
   }, [collapsed]);
+
+  useEffect(() => {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+  }, [sidebarWidth]);
 
   // Close mobile drawer automatically when resizing to desktop viewport.
   useEffect(() => {
@@ -79,13 +104,19 @@ function AppLayout() {
     };
   }, [mobileOpen]);
 
-  const pageTitle =
-    location.pathname === "/users"
-      ? "Users Management"
-      : pageTitles[location.pathname] || "Swift Logistics";
+  const isOrderDetailRoute =
+    location.pathname.startsWith("/orders/") &&
+    location.pathname !== "/orders/new";
 
-  const pageBreadcrumb =
-    pageTitles[location.pathname] || "Swift Logistics";
+  const pageTitle = isOrderDetailRoute
+    ? "Order Details"
+    : pageTitles[location.pathname] ?? "Swift Logistics";
+
+  const pageBreadcrumb = isOrderDetailRoute
+    ? user?.role === "driver"
+      ? "My Jobs / Order Details"
+      : "Orders / Order Details"
+    : pageTitles[location.pathname] ?? "Swift Logistics";
 
   const toggleSidebar = () => {
     setCollapsed((previous) => !previous);
@@ -103,7 +134,10 @@ function AppLayout() {
   };
 
   return (
-    <div className="app-layout">
+    <div
+      className="app-layout"
+      style={{ "--sidebar-width": `${sidebarWidth}px` }}
+    >
       {/* Mobile backdrop */}
       {mobileOpen && (
         <button
@@ -122,6 +156,10 @@ function AppLayout() {
         onClose={() => setMobileOpen(false)}
         onLogout={handleLogout}
         loggingOut={loggingOut}
+        width={sidebarWidth}
+        minWidth={MIN_SIDEBAR_WIDTH}
+        maxWidth={MAX_SIDEBAR_WIDTH}
+        onWidthChange={setSidebarWidth}
       />
 
       <div className="app-main">

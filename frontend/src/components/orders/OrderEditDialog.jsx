@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MapPin, Search } from "lucide-react";
+import { AlertTriangle, MapPin, RefreshCw, Search } from "lucide-react";
 
 import Dialog from "../common/Dialog";
 import Button from "../common/Button";
@@ -7,6 +7,7 @@ import { SelectInput, TextArea, TextInput } from "../common/FormField";
 import LocationPinMap from "./LocationPinMap";
 import {
   getLocationConfig,
+  getOrderDetail,
   quoteOrder,
   reverseGeocodeLocation,
   searchLocations,
@@ -98,10 +99,26 @@ function buildInitialForm(order) {
   };
 }
 
-function OrderEditDialog({ open, order, onClose, onSuccess }) {
+function formatCoordSummary(lat, lng) {
+  if (lat == null || lng == null || lat === "" || lng === "") {
+    return "Not pinned";
+  }
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (Number.isNaN(numLat) || Number.isNaN(numLng)) {
+    return "Not pinned";
+  }
+  return `(${numLat.toFixed(4)}, ${numLng.toFixed(4)})`;
+}
+
+function OrderEditDialog({ open, order, onClose, onSuccess, onConflictRefresh }) {
+  const [activeOrder, setActiveOrder] = useState(order);
   const [form, setForm] = useState(() => buildInitialForm(order));
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitError, setSubmitError] = useState("");
+  const [isConflictError, setIsConflictError] = useState(false);
+  const [reloadingLatest, setReloadingLatest] = useState(false);
+  const [reloadNotice, setReloadNotice] = useState("");
   const [saving, setSaving] = useState(false);
 
   const [showMap, setShowMap] = useState(false);
@@ -182,14 +199,14 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
   }, [open, form.drop_address, runSearch]);
 
   const coordsOrWeightChanged = Boolean(
-    order &&
+    activeOrder &&
       form.pickup_confirmed &&
       form.drop_confirmed &&
-      (String(form.pickup_lat) !== String(order.pickup_lat) ||
-        String(form.pickup_lng) !== String(order.pickup_lng) ||
-        String(form.drop_lat) !== String(order.drop_lat) ||
-        String(form.drop_lng) !== String(order.drop_lng) ||
-        Number(form.weight_kg) !== Number(order.weight_kg)),
+      (String(form.pickup_lat) !== String(activeOrder.pickup_lat) ||
+        String(form.pickup_lng) !== String(activeOrder.pickup_lng) ||
+        String(form.drop_lat) !== String(activeOrder.drop_lat) ||
+        String(form.drop_lng) !== String(activeOrder.drop_lng) ||
+        Number(form.weight_kg) !== Number(activeOrder.weight_kg)),
   );
 
   useEffect(() => {
@@ -227,13 +244,48 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
     form.weight_kg,
   ]);
 
-  if (!order) return null;
+  if (!activeOrder) return null;
+
+  const isStillEditable =
+    activeOrder.status === "pending" && !activeOrder.archived_at;
 
   const handleFieldChange = (event) => {
     const { name, value } = event.target;
     setForm((prev) => ({ ...prev, [name]: value }));
     setFieldErrors((prev) => ({ ...prev, [name]: "" }));
     setSubmitError("");
+    setIsConflictError(false);
+    setReloadNotice("");
+  };
+
+  const handleReloadLatest = async () => {
+    if (!activeOrder?.id || reloadingLatest || saving) return;
+    setReloadingLatest(true);
+    setSubmitError("");
+    try {
+      const latest = await getOrderDetail(activeOrder.id);
+      skipSearchNextRef.current = { pickup: true, drop: true };
+      setActiveOrder(latest);
+      setForm(buildInitialForm(latest));
+      setFieldErrors({});
+      setPickupSuggestions([]);
+      setDropSuggestions([]);
+      setQuotePreview(null);
+      setIsConflictError(false);
+      setReloadNotice(
+        latest.status === "pending" && !latest.archived_at
+          ? `Loaded latest server version (v${latest.version}). Review the updated values before saving.`
+          : `Loaded latest server version (v${latest.version}). This order is now '${latest.status}' and can no longer be edited.`,
+      );
+    } catch (err) {
+      const parsed = extractApiErrors(
+        err,
+        "Unable to reload the latest order details.",
+      );
+      setSubmitError(parsed.message);
+    } finally {
+      setReloadingLatest(false);
+    }
   };
 
   const handleAddressChange = (target, value) => {
@@ -377,6 +429,7 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
     try {
       setSaving(true);
       setSubmitError("");
+      setIsConflictError(false);
       setFieldErrors({});
 
       const payload = {
@@ -393,13 +446,15 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
         description: form.description.trim(),
         weight_kg: form.weight_kg,
         instructions: form.instructions.trim() || null,
-        expected_version: order.version,
+        expected_version: activeOrder.version,
       };
 
-      const updated = await updateOrder(order.id, payload);
+      const updated = await updateOrder(activeOrder.id, payload);
       onSuccess?.(updated);
     } catch (err) {
       const parsed = extractApiErrors(err, "Unable to update order.");
+      const conflict = err?.response?.status === 409;
+      setIsConflictError(conflict);
       setSubmitError(parsed.message);
       if (Object.keys(parsed.fieldErrors).length > 0) {
         setFieldErrors((prev) => ({ ...prev, ...parsed.fieldErrors }));
@@ -414,18 +469,18 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
   return (
     <Dialog
       open={open}
-      onClose={saving ? undefined : onClose}
-      title="Edit Pending Order"
-      description={`${order.number} · Only Pending orders can be edited. Pricing recalculates server-side if distance or weight changes.`}
+      onClose={saving || reloadingLatest ? undefined : onClose}
+      title="Edit Order"
+      description={`${activeOrder.number} · Only Pending orders can be edited. Pricing recalculates server-side if distance or weight changes.`}
       size="large"
-      closeOnOverlay={!saving}
+      closeOnOverlay={!saving && !reloadingLatest}
       footer={
         <>
           <Button
             type="button"
             variant="secondary"
             onClick={onClose}
-            disabled={saving}
+            disabled={saving || reloadingLatest}
           >
             Cancel
           </Button>
@@ -433,7 +488,12 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
             type="submit"
             form={formId}
             loading={saving}
-            disabled={saving || Boolean(reverseTarget)}
+            disabled={
+              saving ||
+              reloadingLatest ||
+              Boolean(reverseTarget) ||
+              !isStillEditable
+            }
           >
             Save Changes
           </Button>
@@ -441,12 +501,67 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
       }
     >
       <form id={formId} onSubmit={handleSubmit} noValidate className="space-y-4">
+        {reloadNotice && (
+          <div
+            role="status"
+            className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-medium text-[#1E3A8A]"
+          >
+            {reloadNotice}
+          </div>
+        )}
+
         {submitError && (
           <div
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+            className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+              isConflictError
+                ? "border-amber-300 bg-amber-50 text-amber-900"
+                : "border-red-200 bg-red-50 font-medium text-red-700"
+            }`}
           >
-            {submitError}
+            {isConflictError ? (
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <AlertTriangle
+                    size={16}
+                    className="mt-0.5 shrink-0 text-amber-700"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Update Conflict Detected</p>
+                    <p className="leading-relaxed">
+                      {submitError} Reload the latest server record so your
+                      changes do not overwrite another user&apos;s update.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="primary"
+                    loading={reloadingLatest}
+                    onClick={handleReloadLatest}
+                  >
+                    <RefreshCw size={13} aria-hidden="true" />
+                    <span>Reload Latest</span>
+                  </Button>
+                  {typeof onConflictRefresh === "function" && (
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="secondary"
+                      disabled={reloadingLatest}
+                      onClick={onConflictRefresh}
+                    >
+                      <span>Close &amp; Refresh</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              submitError
+            )}
           </div>
         )}
 
@@ -473,7 +588,7 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
           />
           <TextInput
             name="customer_email"
-            label="Customer Email"
+            label="Customer Email (Optional)"
             type="email"
             value={form.customer_email}
             onChange={handleFieldChange}
@@ -555,10 +670,14 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
           <span className="text-slate-600">
-            Coordinates: Pickup ({Number(form.pickup_lat || 0).toFixed(4)},{" "}
-            {Number(form.pickup_lng || 0).toFixed(4)}) → Drop (
-            {Number(form.drop_lat || 0).toFixed(4)},{" "}
-            {Number(form.drop_lng || 0).toFixed(4)})
+            Coordinates: Pickup{" "}
+            <span className="font-mono text-[11.5px]">
+              {formatCoordSummary(form.pickup_lat, form.pickup_lng)}
+            </span>{" "}
+            → Drop{" "}
+            <span className="font-mono text-[11.5px]">
+              {formatCoordSummary(form.drop_lat, form.drop_lng)}
+            </span>
           </span>
           <button
             type="button"
@@ -645,10 +764,10 @@ function OrderEditDialog({ open, order, onClose, onSuccess }) {
           <span className="text-slate-600">
             {coordsOrWeightChanged && quotePreview
               ? `Updated estimate: ${Number(quotePreview.distance_km).toFixed(2)} km · Subtotal ${formatCurrency(quotePreview.subtotal, quotePreview.currency_code)}`
-              : `Current stored subtotal: ${formatCurrency(order.total)} (${Number(order.distance_km).toFixed(2)} km)`}
+              : `Current stored subtotal: ${formatCurrency(activeOrder.total)} (${Number(activeOrder.distance_km).toFixed(2)} km)`}
           </span>
           <span className="font-medium text-slate-500">
-            Version {order.version}
+            Version {activeOrder.version}
           </span>
         </div>
       </form>

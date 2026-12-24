@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { History, MoreVertical, RotateCcw } from "lucide-react";
+import { Eye, History, MoreVertical, RotateCcw } from "lucide-react";
 
 import Button from "../common/Button";
 import { getAllowedStatusActions } from "./orderStatusUtils";
@@ -11,6 +11,7 @@ function OrderRowActions({
   disabled = false,
   isArchivedView = false,
   onSelectAction,
+  onViewDetails,
   onEditOrder,
   onArchiveOrder,
   onRestoreOrder,
@@ -45,12 +46,6 @@ function OrderRowActions({
         label: "Archive Order",
         variant: "danger",
         onSelect: () => onArchiveOrder?.(order),
-      });
-      menuItems.push({
-        key: "history",
-        label: "History",
-        variant: "default",
-        onSelect: () => onOpenHistory?.(order),
       });
     }
   }
@@ -187,6 +182,23 @@ function OrderRowActions({
         >
           Max retries
         </span>
+      )}
+
+      {onViewDetails && (
+        <div className="orders-icon-tooltip-wrap">
+          <button
+            type="button"
+            onClick={() => onViewDetails(order)}
+            aria-label={`View Details for ${order.number}`}
+            title="View Details"
+            className="orders-icon-btn"
+          >
+            <Eye size={15} aria-hidden="true" />
+          </button>
+          <span role="tooltip" className="orders-icon-tooltip">
+            View Details
+          </span>
+        </div>
       )}
 
       <div className="orders-icon-tooltip-wrap">

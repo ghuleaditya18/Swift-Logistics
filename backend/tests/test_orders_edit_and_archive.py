@@ -231,7 +231,7 @@ async def test_edit_pending_order_recalculates_pricing_and_blocks_non_pending(
     assert (
         await client.patch(
             f"/api/v1/orders/{pending.id}",
-            json={"customer_name": "Nope"},
+            json={"customer_name": "Nope", "expected_version": pending.version},
         )
     ).status_code == 401
 
@@ -239,9 +239,17 @@ async def test_edit_pending_order_recalculates_pricing_and_blocks_non_pending(
         await client.patch(
             f"/api/v1/orders/{pending.id}",
             headers=_auth_header(tokens["driver"]),
-            json={"customer_name": "Nope"},
+            json={"customer_name": "Nope", "expected_version": pending.version},
         )
     ).status_code == 403
+
+    # Omitting expected_version is rejected via request validation -> 422
+    missing_ver = await client.patch(
+        f"/api/v1/orders/{pending.id}",
+        headers=_auth_header(tokens["dispatcher"]),
+        json={"customer_name": "Missing Version"},
+    )
+    assert missing_ver.status_code == 422
 
     # Edit Pending order with new drop coords + weight -> server recalculates:
     # 5.00 + (20.00 * 1.50) + ((9.00 - 5.00) * 0.50) = 5 + 30 + 2 = 37.00
@@ -309,7 +317,10 @@ async def test_edit_pending_order_recalculates_pricing_and_blocks_non_pending(
         blocked = await client.patch(
             f"/api/v1/orders/{non_pending.id}",
             headers=_auth_header(tokens["admin"]),
-            json={"customer_name": "Blocked Edit"},
+            json={
+                "customer_name": "Blocked Edit",
+                "expected_version": non_pending.version,
+            },
         )
         assert blocked.status_code == 409
 

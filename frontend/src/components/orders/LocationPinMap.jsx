@@ -64,6 +64,7 @@ function MapController({
   dropPin,
   countryCode,
   onSelectPin,
+  readOnly = false,
   mapRef,
 }) {
   const map = useMap();
@@ -79,6 +80,7 @@ function MapController({
 
   useMapEvents({
     click(event) {
+      if (readOnly || !onSelectPin) return;
       const lat = Number(event?.latlng?.lat);
       const lng = Number(event?.latlng?.lng);
       if (
@@ -140,6 +142,7 @@ function LocationPinMap({
   locatingLabel = "Locating...",
   countryCode = "+91",
   reverseGeocodingTarget = null,
+  readOnly = false,
 }) {
   const tileApiKey = getGeoapifyTileApiKey();
   const tilesConfigured = Boolean(tileApiKey);
@@ -197,83 +200,91 @@ function LocationPinMap({
   return (
     <div className="space-y-3">
       {/* PIN MODE & MAP CONTROLS */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-1"
-          role="group"
-          aria-label="Active map pin selection mode"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeTarget("pickup")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] ${
-              activeTarget === "pickup"
-                ? "bg-[#3144D3] text-white shadow-2xs"
-                : "text-slate-600 hover:text-[#111A33]"
-            }`}
-          >
-            <MapPin size={13} aria-hidden="true" />
-            Set Pickup Pin
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onChangeTarget("drop")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] ${
-              activeTarget === "drop"
-                ? "bg-[#FFB238] text-[#111A33] shadow-2xs"
-                : "text-slate-600 hover:text-[#111A33]"
-            }`}
-          >
-            <Navigation size={13} aria-hidden="true" />
-            Set Drop Pin
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {onRequestCurrentLocation && (
-            <button
-              type="button"
-              onClick={onRequestCurrentLocation}
-              disabled={locatingCurrent}
-              aria-label="Locate me on the map"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#111A33] transition hover:border-[#3144D3] hover:text-[#3144D3] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+      {(!readOnly || tilesConfigured) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {!readOnly ? (
+            <div
+              className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-1"
+              role="group"
+              aria-label="Active map pin selection mode"
             >
-              <LocateFixed size={14} aria-hidden="true" />
-              <span>{locatingCurrent ? locatingLabel : "Locate Me"}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onChangeTarget("pickup")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] ${
+                  activeTarget === "pickup"
+                    ? "bg-[#3144D3] text-white shadow-2xs"
+                    : "text-slate-600 hover:text-[#111A33]"
+                }`}
+              >
+                <MapPin size={13} aria-hidden="true" />
+                Set Pickup Pin
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onChangeTarget("drop")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] ${
+                  activeTarget === "drop"
+                    ? "bg-[#FFB238] text-[#111A33] shadow-2xs"
+                    : "text-slate-600 hover:text-[#111A33]"
+                }`}
+              >
+                <Navigation size={13} aria-hidden="true" />
+                Set Drop Pin
+              </button>
+            </div>
+          ) : (
+            <span className="text-xs font-medium text-slate-500">
+              Pickup &amp; Drop Route Map
+            </span>
           )}
 
-          {tilesConfigured && (
-            <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!readOnly && onRequestCurrentLocation && (
               <button
                 type="button"
-                onClick={handleZoomIn}
-                aria-label="Zoom in map"
-                className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+                onClick={onRequestCurrentLocation}
+                disabled={locatingCurrent}
+                aria-label="Locate me on the map"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#111A33] transition hover:border-[#3144D3] hover:text-[#3144D3] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
               >
-                <ZoomIn size={15} />
+                <LocateFixed size={14} aria-hidden="true" />
+                <span>{locatingCurrent ? locatingLabel : "Locate Me"}</span>
               </button>
-              <button
-                type="button"
-                onClick={handleZoomOut}
-                aria-label="Zoom out map"
-                className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
-              >
-                <ZoomOut size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={handleResetView}
-                aria-label="Reset map view"
-                className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
-              >
-                <RotateCcw size={14} />
-              </button>
-            </>
-          )}
+            )}
+
+            {tilesConfigured && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleZoomIn}
+                  aria-label="Zoom in map"
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+                >
+                  <ZoomIn size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomOut}
+                  aria-label="Zoom out map"
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+                >
+                  <ZoomOut size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetView}
+                  aria-label="Reset map view"
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#3144D3]"
+                >
+                  <RotateCcw size={14} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* LEAFLET MAP OR MISSING KEY NOTICE */}
       {!tilesConfigured ? (
@@ -335,6 +346,7 @@ function LocationPinMap({
               dropPin={dropPin}
               countryCode={countryCode}
               onSelectPin={onSelectPin}
+              readOnly={readOnly}
               mapRef={mapRef}
             />
 
@@ -342,17 +354,21 @@ function LocationPinMap({
               <Marker
                 position={[Number(pickupPin.lat), Number(pickupPin.lng)]}
                 icon={pickupIcon}
-                draggable
-                eventHandlers={{
-                  dragend: (event) => {
-                    const pos = event.target?.getLatLng?.();
-                    if (!pos) return;
-                    onSelectPin("pickup", {
-                      lat: Number(pos.lat).toFixed(6),
-                      lng: Number(pos.lng).toFixed(6),
-                    });
-                  },
-                }}
+                draggable={!readOnly}
+                eventHandlers={
+                  readOnly
+                    ? undefined
+                    : {
+                        dragend: (event) => {
+                          const pos = event.target?.getLatLng?.();
+                          if (!pos) return;
+                          onSelectPin?.("pickup", {
+                            lat: Number(pos.lat).toFixed(6),
+                            lng: Number(pos.lng).toFixed(6),
+                          });
+                        },
+                      }
+                }
               >
                 <Popup>
                   <div className="text-xs">
@@ -369,17 +385,21 @@ function LocationPinMap({
               <Marker
                 position={[Number(dropPin.lat), Number(dropPin.lng)]}
                 icon={dropIcon}
-                draggable
-                eventHandlers={{
-                  dragend: (event) => {
-                    const pos = event.target?.getLatLng?.();
-                    if (!pos) return;
-                    onSelectPin("drop", {
-                      lat: Number(pos.lat).toFixed(6),
-                      lng: Number(pos.lng).toFixed(6),
-                    });
-                  },
-                }}
+                draggable={!readOnly}
+                eventHandlers={
+                  readOnly
+                    ? undefined
+                    : {
+                        dragend: (event) => {
+                          const pos = event.target?.getLatLng?.();
+                          if (!pos) return;
+                          onSelectPin?.("drop", {
+                            lat: Number(pos.lat).toFixed(6),
+                            lng: Number(pos.lng).toFixed(6),
+                          });
+                        },
+                      }
+                }
               >
                 <Popup>
                   <div className="text-xs">
@@ -428,11 +448,13 @@ function LocationPinMap({
             </div>
           )}
 
-          <div className="pointer-events-none absolute bottom-7 left-2 z-[450] max-w-[calc(100%-1rem)] rounded-md bg-white/92 px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-2xs">
-            Click on the map to set the{" "}
-            <strong className="text-[#111A33]">{activeTarget}</strong> pin, or
-            drag markers to adjust.
-          </div>
+          {!readOnly && (
+            <div className="pointer-events-none absolute bottom-7 left-2 z-[450] max-w-[calc(100%-1rem)] rounded-md bg-white/92 px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-2xs">
+              Click on the map to set the{" "}
+              <strong className="text-[#111A33]">{activeTarget}</strong> pin, or
+              drag markers to adjust.
+            </div>
+          )}
         </div>
       )}
 
