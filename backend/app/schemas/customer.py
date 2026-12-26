@@ -261,3 +261,30 @@ class CustomerProfileResponse(BaseModel):
     sample_orders: list[CustomerSampleOrderResponse]
     total_sample_order_value: Decimal
     activities: ActivityListResponse
+
+
+class DuplicateCustomerPairResponse(BaseModel):
+    customer_a: CustomerResponse
+    customer_b: CustomerResponse
+    match_reasons: list[str]
+
+
+class DuplicateCustomerPairListResponse(BaseModel):
+    items: list[DuplicateCustomerPairResponse]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
+class CustomerMergeRequest(BaseModel):
+    source_customer_id: UUID
+    target_customer_id: UUID
+    source_version: int | None = Field(default=None, ge=1)
+    target_version: int | None = Field(default=None, ge=1)
+
+
+class CustomerMergeResponse(BaseModel):
+    source_customer_id: UUID
+    target_customer: CustomerResponse
+    reassigned_counts: dict[str, int]

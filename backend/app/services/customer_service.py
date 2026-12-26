@@ -4,16 +4,19 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select, union, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.models.activity import Activity, ActivityType
+from app.models.campaign import Message
 from app.models.complaint import Complaint
 from app.models.customer import Customer, CustomerPriority, CustomerStatus
 from app.models.customer_details import Address, CustomerTag, Tag
 from app.models.follow_up import FollowUp
+from app.models.lead import Lead
 from app.models.sample_order import SampleOrder
 from app.models.system import Setting
 from app.models.user import User, UserRole
@@ -28,9 +31,14 @@ from app.schemas.customer import (
     CustomerFollowUpResponse,
     CustomerListItemResponse,
     CustomerListResponse,
+    CustomerMergeRequest,
+    CustomerMergeResponse,
     CustomerProfileResponse,
+    CustomerResponse,
     CustomerSampleOrderResponse,
     CustomerUpdateRequest,
+    DuplicateCustomerPairListResponse,
+    DuplicateCustomerPairResponse,
 )
 from app.services.audit_service import record_audit_log
 from app.utils.phone import normalize_phone_number
@@ -853,4 +861,369 @@ async def get_customer_profile(
         ],
         total_sample_order_value=total_sample_order_value,
         activities=activities,
+    )
+
+
+async def find_duplicate_customers(
+    db: AsyncSession,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+) -> DuplicateCustomerPairListResponse:
+    """Identify non-merged duplicate pairs using O(N) GROUP BY CTEs and UNION."""
+    dup_emails = (
+        select(func.lower(Customer.email).label("match_key"))
+        .where(
+            Customer.merged_into_id.is_(None),
+            Customer.email.is_not(None),
+            Customer.email != "",
+        )
+        .group_by(func.lower(Customer.email))
+        .having(func.count() > 1)
+        .cte("dup_emails")
+    )
+
+    dup_names = (
+        select(func.lower(func.trim(Customer.name)).label("match_key"))
+        .where(Customer.merged_into_id.is_(None))
+        .group_by(func.lower(func.trim(Customer.name)))
+        .having(func.count() > 1)
+        .cte("dup_names")
+    )
+
+    e1 = aliased(Customer)
+    e2 = aliased(Customer)
+    email_pairs = (
+        select(
+            e1.id.label("a_id"),
+            e2.id.label("b_id"),
+            e1.created_at.label("a_created_at"),
+        )
+        .join(dup_emails, func.lower(e1.email) == dup_emails.c.match_key)
+        .join(
+            e2,
+            and_(
+                func.lower(e2.email) == dup_emails.c.match_key,
+                e1.id < e2.id,
+            ),
+        )
+        .where(
+            e1.merged_into_id.is_(None),
+            e2.merged_into_id.is_(None),
+        )
+    )
+
+    n1 = aliased(Customer)
+    n2 = aliased(Customer)
+    name_pairs = (
+        select(
+            n1.id.label("a_id"),
+            n2.id.label("b_id"),
+            n1.created_at.label("a_created_at"),
+        )
+        .join(dup_names, func.lower(func.trim(n1.name)) == dup_names.c.match_key)
+        .join(
+            n2,
+            and_(
+                func.lower(func.trim(n2.name)) == dup_names.c.match_key,
+                n1.id < n2.id,
+            ),
+        )
+        .where(
+            n1.merged_into_id.is_(None),
+            n2.merged_into_id.is_(None),
+        )
+    )
+
+    all_pairs = union(email_pairs, name_pairs).cte("all_pairs")
+
+    total = int(
+        await db.scalar(select(func.count()).select_from(all_pairs)) or 0
+    )
+    pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    offset = (page - 1) * page_size
+
+    pair_rows = (
+        await db.execute(
+            select(all_pairs.c.a_id, all_pairs.c.b_id)
+            .order_by(
+                all_pairs.c.a_created_at.desc(),
+                all_pairs.c.a_id.asc(),
+                all_pairs.c.b_id.asc(),
+            )
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).all()
+
+    customer_ids = list({cid for pair in pair_rows for cid in pair})
+    customers_by_id: dict[UUID, Customer] = {}
+    if customer_ids:
+        cust_rows = (
+            await db.execute(select(Customer).where(Customer.id.in_(customer_ids)))
+        ).scalars().all()
+        customers_by_id = {c.id: c for c in cust_rows}
+
+    items: list[DuplicateCustomerPairResponse] = []
+    for a_id, b_id in pair_rows:
+        cust_a = customers_by_id.get(a_id)
+        cust_b = customers_by_id.get(b_id)
+        if cust_a is None or cust_b is None:
+            continue
+        reasons: list[str] = []
+        if (
+            cust_a.email
+            and cust_b.email
+            and cust_a.email.strip().lower() == cust_b.email.strip().lower()
+        ):
+            reasons.append("email")
+        if cust_a.name.strip().lower() == cust_b.name.strip().lower():
+            reasons.append("name")
+        items.append(
+            DuplicateCustomerPairResponse(
+                customer_a=CustomerResponse.model_validate(cust_a),
+                customer_b=CustomerResponse.model_validate(cust_b),
+                match_reasons=reasons,
+            )
+        )
+
+    return DuplicateCustomerPairListResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=pages,
+    )
+
+
+async def merge_customers(
+    db: AsyncSession,
+    payload: CustomerMergeRequest,
+    actor_user: User,
+) -> CustomerMergeResponse:
+    """Atomically merge source customer history into target customer."""
+    source_id = payload.source_customer_id
+    target_id = payload.target_customer_id
+
+    if source_id == target_id:
+        raise HTTPException(
+            status_code=400, detail="Cannot merge a customer into itself"
+        )
+
+    # Lock both rows in deterministic UUID order to prevent deadlocks
+    locked_rows = (
+        (
+            await db.execute(
+                select(Customer)
+                .where(Customer.id.in_([source_id, target_id]))
+                .order_by(Customer.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_id = {row.id: row for row in locked_rows}
+    source = by_id.get(source_id)
+    target = by_id.get(target_id)
+
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source customer not found")
+    if target is None:
+        raise HTTPException(status_code=404, detail="Target customer not found")
+
+    if source.merged_into_id is not None:
+        raise HTTPException(
+            status_code=409, detail="Source customer is already merged"
+        )
+    if target.merged_into_id is not None:
+        raise HTTPException(
+            status_code=409, detail="Target customer is already merged"
+        )
+
+    if payload.source_version is not None and source.version != payload.source_version:
+        raise HTTPException(status_code=409, detail=CONCURRENCY_CONFLICT_DETAIL)
+    if payload.target_version is not None and target.version != payload.target_version:
+        raise HTTPException(status_code=409, detail=CONCURRENCY_CONFLICT_DETAIL)
+
+    try:
+        counts: dict[str, int] = {}
+
+        # 1. Activities
+        act_res = await db.execute(
+            update(Activity)
+            .where(Activity.customer_id == source_id)
+            .values(customer_id=target_id)
+        )
+        counts["activities"] = int(act_res.rowcount or 0)
+
+        # 2. Follow-ups
+        fu_res = await db.execute(
+            update(FollowUp)
+            .where(FollowUp.customer_id == source_id)
+            .values(customer_id=target_id)
+        )
+        counts["follow_ups"] = int(fu_res.rowcount or 0)
+
+        # 3. Complaints
+        comp_res = await db.execute(
+            update(Complaint)
+            .where(Complaint.customer_id == source_id)
+            .values(customer_id=target_id)
+        )
+        counts["complaints"] = int(comp_res.rowcount or 0)
+
+        # 4. Addresses (prevent multiple primary addresses on target)
+        target_has_primary = await db.scalar(
+            select(Address.id)
+            .where(Address.customer_id == target_id, Address.is_primary.is_(True))
+            .limit(1)
+        )
+        if target_has_primary is not None:
+            addr_res = await db.execute(
+                update(Address)
+                .where(Address.customer_id == source_id)
+                .values(customer_id=target_id, is_primary=False)
+            )
+        else:
+            addr_res = await db.execute(
+                update(Address)
+                .where(Address.customer_id == source_id)
+                .values(customer_id=target_id)
+            )
+        counts["addresses"] = int(addr_res.rowcount or 0)
+
+        # 5. Customer tags (handle uq_customer_tag conflicts)
+        target_tag_ids = set(
+            (
+                await db.execute(
+                    select(CustomerTag.tag_id).where(
+                        CustomerTag.customer_id == target_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if target_tag_ids:
+            await db.execute(
+                delete(CustomerTag).where(
+                    CustomerTag.customer_id == source_id,
+                    CustomerTag.tag_id.in_(target_tag_ids),
+                )
+            )
+        tag_res = await db.execute(
+            update(CustomerTag)
+            .where(CustomerTag.customer_id == source_id)
+            .values(customer_id=target_id)
+        )
+        counts["customer_tags"] = int(tag_res.rowcount or 0)
+
+        # 6. Leads
+        lead_res = await db.execute(
+            update(Lead)
+            .where(Lead.customer_id == source_id)
+            .values(customer_id=target_id)
+        )
+        counts["leads"] = int(lead_res.rowcount or 0)
+
+        # 7. Campaign messages (handle uq_campaign_customer_message conflicts)
+        target_campaign_ids = set(
+            (
+                await db.execute(
+                    select(Message.campaign_id).where(
+                        Message.customer_id == target_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if target_campaign_ids:
+            await db.execute(
+                delete(Message).where(
+                    Message.customer_id == source_id,
+                    Message.campaign_id.in_(target_campaign_ids),
+                )
+            )
+        msg_res = await db.execute(
+            update(Message)
+            .where(Message.customer_id == source_id)
+            .values(customer_id=target_id)
+        )
+        counts["messages"] = int(msg_res.rowcount or 0)
+
+        # 8. Previously merged customer references (avoid merge chains)
+        prev_res = await db.execute(
+            update(Customer)
+            .where(Customer.merged_into_id == source_id)
+            .values(merged_into_id=target_id)
+        )
+        counts["merged_children"] = int(prev_res.rowcount or 0)
+
+        # 9. Sample orders (linked via customer_phone, no FK)
+        if source.phone != target.phone:
+            ord_res = await db.execute(
+                update(SampleOrder)
+                .where(SampleOrder.customer_phone == source.phone)
+                .values(customer_phone=target.phone)
+            )
+            counts["sample_orders"] = int(ord_res.rowcount or 0)
+        else:
+            counts["sample_orders"] = 0
+
+        # 10. Backfill blank target fields and keep latest contact timestamp
+        if not target.email and source.email:
+            target.email = source.email
+        if not target.company and source.company:
+            target.company = source.company
+        if source.last_contact_at and (
+            target.last_contact_at is None
+            or source.last_contact_at > target.last_contact_at
+        ):
+            target.last_contact_at = source.last_contact_at
+
+        # 11. Preserve source as inactive merged record
+        source_phone = source.phone
+        source.merged_into_id = target.id
+        source.status = CustomerStatus.INACTIVE
+
+        # 12. Audit log identifying both customer IDs and reassigned counts
+        await record_audit_log(
+            db,
+            user_id=actor_user.id,
+            action="customer.merged",
+            entity_type="customer",
+            entity_id=target.id,
+            old_values={
+                "source_customer_id": source.id,
+                "target_customer_id": target.id,
+                "source_phone": source_phone,
+                "target_phone": target.phone,
+            },
+            new_values={
+                "source_customer_id": source.id,
+                "target_customer_id": target.id,
+                "reassigned_counts": counts,
+            },
+        )
+
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except (IntegrityError, StaleDataError) as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409, detail=CONCURRENCY_CONFLICT_DETAIL
+        ) from exc
+    except Exception:
+        await db.rollback()
+        raise
+
+    await db.refresh(target)
+    return CustomerMergeResponse(
+        source_customer_id=source_id,
+        target_customer=CustomerResponse.model_validate(target),
+        reassigned_counts=counts,
     )

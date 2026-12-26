@@ -16,17 +16,22 @@ from app.schemas.customer import (
     ActivityResponse,
     CustomerCreateRequest,
     CustomerListResponse,
+    CustomerMergeRequest,
+    CustomerMergeResponse,
     CustomerProfileResponse,
     CustomerResponse,
     CustomerUpdateRequest,
+    DuplicateCustomerPairListResponse,
 )
 from app.services.customer_service import (
     create_customer,
     create_customer_activity,
+    find_duplicate_customers,
     get_customer_by_id,
     get_customer_profile,
     list_customer_activities,
     list_customers,
+    merge_customers,
     update_customer,
     update_customer_note,
 )
@@ -67,6 +72,25 @@ async def get_customers(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/duplicates", response_model=DuplicateCustomerPairListResponse)
+async def get_duplicate_customers(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    _: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await find_duplicate_customers(db, page=page, page_size=page_size)
+
+
+@router.post("/merge", response_model=CustomerMergeResponse)
+async def merge_two_customers(
+    payload: CustomerMergeRequest,
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await merge_customers(db, payload, current_user)
 
 
 @router.get("/{customer_id}", response_model=CustomerResponse)

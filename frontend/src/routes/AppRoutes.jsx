@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from '../components/layout/AppLayout'
 import { ActivitiesPage } from '../pages/ActivitiesPage'
 import { AuditLogPage } from '../pages/AuditLogPage'
+import { CustomerDuplicatesPage } from '../pages/CustomerDuplicatesPage'
 import { CustomerImportPage } from '../pages/CustomerImportPage'
 import { CustomerProfilePage } from '../pages/CustomerProfilePage'
 import { CustomersPage } from '../pages/CustomersPage'
@@ -40,6 +41,10 @@ export function AppRoutes() {
           >
             <Route path="/audit-logs" element={<AuditLogPage />} />
             <Route path="/customers/import" element={<CustomerImportPage />} />
+            <Route
+              path="/customers/duplicates"
+              element={<CustomerDuplicatesPage />}
+            />
           </Route>
         </Route>
       </Route>

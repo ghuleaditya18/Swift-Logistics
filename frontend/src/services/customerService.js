@@ -143,3 +143,19 @@ export async function downloadImportErrorCsv(importId) {
   link.remove()
   window.URL.revokeObjectURL(url)
 }
+
+export async function listDuplicateCustomers(params = {}, options = {}) {
+  const response = await apiClient.get('/api/customers/duplicates', {
+    params: {
+      page: params.page || 1,
+      page_size: params.pageSize || 20,
+    },
+    signal: options.signal,
+  })
+  return response.data
+}
+
+export async function mergeCustomers(payload) {
+  const response = await apiClient.post('/api/customers/merge', payload)
+  return response.data
+}

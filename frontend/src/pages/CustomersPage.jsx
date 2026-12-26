@@ -3,6 +3,7 @@ import {
   ArrowUpNarrowWide,
   ChevronLeft,
   ChevronRight,
+  GitMerge,
   RotateCcw,
   Search,
   Upload,
@@ -322,12 +323,20 @@ export function CustomersPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {canImport && (
-            <Link to="/customers/import">
-              <Button type="button" variant="accent">
-                <Upload className="h-4 w-4" aria-hidden="true" />
-                <span>Import CSV</span>
-              </Button>
-            </Link>
+            <>
+              <Link to="/customers/duplicates">
+                <Button type="button" variant="secondary">
+                  <GitMerge className="h-4 w-4" aria-hidden="true" />
+                  <span>Duplicates</span>
+                </Button>
+              </Link>
+              <Link to="/customers/import">
+                <Button type="button" variant="accent">
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  <span>Import CSV</span>
+                </Button>
+              </Link>
+            </>
           )}
           <div className="w-44">
             <Select
