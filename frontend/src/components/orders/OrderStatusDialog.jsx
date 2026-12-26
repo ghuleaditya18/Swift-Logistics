@@ -1,10 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Search, ShieldCheck, ShieldAlert, Upload } from "lucide-react";
+import {
+  CheckCircle2,
+  Search,
+  ShieldCheck,
+  ShieldAlert,
+  Sparkles,
+  Upload,
+  UserCheck,
+} from "lucide-react";
 
 import Dialog from "../common/Dialog";
 import Button from "../common/Button";
 import { SelectInput, TextArea, TextInput } from "../common/FormField";
-import { getOrderDrivers, updateOrderStatus } from "../../api/orders";
+import {
+  assignOrder,
+  getOrderDrivers,
+  updateOrderStatus,
+} from "../../api/orders";
 import { extractApiErrors, formatFieldLabel } from "../../utils/formatters";
 
 const PROOF_TYPE_OPTIONS = [
@@ -29,6 +41,7 @@ function OrderStatusDialog({
   onClose,
   onSuccess,
 }) {
+  const [assignmentMode, setAssignmentMode] = useState("manual");
   const [driverId, setDriverId] = useState("");
   const [driverSearch, setDriverSearch] = useState("");
   const [reason, setReason] = useState("");
@@ -90,11 +103,16 @@ function OrderStatusDialog({
     });
   }, [drivers, driverSearch]);
 
+  const eligibleDriverCount = useMemo(
+    () => drivers.filter((drv) => !getIneligibilityReason(drv)).length,
+    [drivers],
+  );
+
   if (!order || !action) return null;
 
   const validate = () => {
     const errors = {};
-    if (action.requiresDriver) {
+    if (action.requiresDriver && assignmentMode === "manual") {
       const chosen = drivers.find((drv) => drv.id === driverId);
       if (!driverId || !chosen) {
         errors.driver_id = "Select an available, verified driver.";
@@ -137,7 +155,15 @@ function OrderStatusDialog({
       setFieldErrors({});
 
       let updated;
-      if (action.requiresDeliveryProof) {
+      if (action.requiresDriver) {
+        const assignPayload = {
+          mode: assignmentMode,
+          ...(assignmentMode === "manual" ? { driver_id: driverId } : {}),
+          ...(order.version != null ? { expected_version: order.version } : {}),
+          ...(reason.trim() ? { reason: reason.trim() } : {}),
+        };
+        updated = await assignOrder(order.id, assignPayload);
+      } else if (action.requiresDeliveryProof) {
         const formData = new FormData();
         formData.append("status", action.targetStatus);
         formData.append("receiver_name", receiverName.trim());
@@ -202,13 +228,15 @@ function OrderStatusDialog({
             loading={submitting}
             disabled={submitting || loadingDrivers}
           >
-            {action.label}
+            {action.requiresDriver && assignmentMode === "automatic"
+              ? "Auto-Assign Driver"
+              : action.label}
           </Button>
         </>
       }
     >
       <form id={formId} onSubmit={handleSubmit} noValidate className="space-y-3">
-        <p className="text-xs leading-relaxed text-slate-600">
+        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
           {action.description}
         </p>
 
@@ -222,153 +250,243 @@ function OrderStatusDialog({
         )}
 
         {action.requiresDriver && (
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="form-field__label">
-                Assign Driver{" "}
-                <span className="form-field__required" aria-hidden="true">
-                  *
-                </span>
-              </label>
+          <div className="space-y-3">
+            <div
+              role="tablist"
+              aria-label="Assignment mode"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={assignmentMode === "manual"}
+                disabled={submitting}
+                onClick={() => {
+                  setAssignmentMode("manual");
+                  setSubmitError("");
+                  setFieldErrors((prev) => ({ ...prev, driver_id: "" }));
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  assignmentMode === "manual"
+                    ? "bg-[var(--surface)] text-[var(--primary)] shadow-2xs ring-1 ring-[var(--border)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <UserCheck size={14} aria-hidden="true" />
+                <span>Manual Selection</span>
+              </button>
 
-              <div className="relative w-full sm:w-64">
-                <Search
-                  size={13}
-                  aria-hidden="true"
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="search"
-                  value={driverSearch}
-                  onChange={(e) => setDriverSearch(e.target.value)}
-                  placeholder="Search driver or vehicle..."
-                  aria-label="Search drivers to assign"
-                  className="h-8 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-2.5 text-xs text-[#111A33] outline-none focus:border-[#3144D3]"
-                />
-              </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={assignmentMode === "automatic"}
+                disabled={submitting}
+                onClick={() => {
+                  setAssignmentMode("automatic");
+                  setSubmitError("");
+                  setFieldErrors((prev) => ({ ...prev, driver_id: "" }));
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  assignmentMode === "automatic"
+                    ? "bg-[var(--surface)] text-[var(--primary)] shadow-2xs ring-1 ring-[var(--border)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Sparkles size={14} aria-hidden="true" />
+                <span>Auto Assign</span>
+              </button>
             </div>
 
-            {loadingDrivers ? (
-              <div
-                role="status"
-                className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 py-6 text-xs text-slate-600"
-              >
-                <span className="data-table__spinner" aria-hidden="true" />
-                <span>Loading drivers...</span>
-              </div>
-            ) : filteredDrivers.length === 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
-                No verified available drivers match your search.
+            {assignmentMode === "automatic" ? (
+              <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-3.5 text-xs">
+                <p className="font-semibold text-[var(--text-primary)]">
+                  Automatic Driver Selection
+                </p>
+                <p className="leading-relaxed text-[var(--text-secondary)]">
+                  Assigns the nearest verified, available driver with a location
+                  updated within the last 10 minutes. If none have a recent
+                  location, the longest-idle eligible driver is selected
+                  automatically.
+                </p>
+                {!loadingDrivers && (
+                  <p
+                    className={`font-medium ${
+                      eligibleDriverCount > 0
+                        ? "text-emerald-600"
+                        : "text-amber-600"
+                    }`}
+                  >
+                    {eligibleDriverCount > 0
+                      ? `${eligibleDriverCount} eligible driver${
+                          eligibleDriverCount === 1 ? "" : "s"
+                        } currently ready.`
+                      : "No eligible available drivers detected right now."}
+                  </p>
+                )}
               </div>
             ) : (
-              <div
-                role="radiogroup"
-                aria-label="Available drivers"
-                className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
-              >
-                {filteredDrivers.map((drv) => {
-                  const blockedReason = getIneligibilityReason(drv);
-                  const eligible = !blockedReason;
-                  const selected = driverId === drv.id;
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="form-field__label">
+                    Assign Driver{" "}
+                    <span className="form-field__required" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
 
-                  return (
-                    <button
-                      key={drv.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={!eligible || submitting}
-                      onClick={() => {
-                        if (!eligible) return;
-                        setDriverId(drv.id);
-                        setFieldErrors((prev) => ({ ...prev, driver_id: "" }));
-                      }}
-                      className={`rounded-xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3] ${
-                        !eligible
-                          ? "cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-65"
-                          : selected
-                            ? "border-[#3144D3] bg-[#EEF1FF]/70 ring-1 ring-[#3144D3]"
-                            : "border-slate-200 bg-white hover:border-[#3144D3]/60 hover:bg-slate-50/70"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-[13px] font-semibold text-[#111A33]">
-                            {drv.full_name || drv.email}
-                          </p>
-                          <p className="truncate text-[11.5px] text-slate-500">
-                            {drv.email}
-                          </p>
-                        </div>
-                        {selected && (
-                          <CheckCircle2
-                            size={16}
-                            className="shrink-0 text-[#3144D3]"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search
+                      size={13}
+                      aria-hidden="true"
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      type="search"
+                      value={driverSearch}
+                      onChange={(e) => setDriverSearch(e.target.value)}
+                      placeholder="Search driver or vehicle..."
+                      aria-label="Search drivers to assign"
+                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--primary)]"
+                    />
+                  </div>
+                </div>
 
-                      <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
-                        <div>
-                          <dt className="text-slate-400">Vehicle Type</dt>
-                          <dd className="font-medium text-[#111A33]">
-                            {formatFieldLabel(drv.vehicle_type)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-slate-400">Registration</dt>
-                          <dd className="font-medium text-[#111A33]">
-                            {drv.vehicle_no}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-slate-400">Licence</dt>
-                          <dd className="truncate font-mono text-slate-600">
-                            {drv.licence_no}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-slate-400">Availability</dt>
-                          <dd
-                            className={`font-semibold ${
-                              eligible ? "text-emerald-700" : "text-amber-700"
-                            }`}
-                          >
-                            {eligible ? "Available" : blockedReason}
-                          </dd>
-                        </div>
-                      </dl>
+                {loadingDrivers ? (
+                  <div
+                    role="status"
+                    className="flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] py-6 text-xs text-[var(--text-secondary)]"
+                  >
+                    <span className="data-table__spinner" aria-hidden="true" />
+                    <span>Loading drivers...</span>
+                  </div>
+                ) : filteredDrivers.length === 0 ? (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4 text-center text-xs text-[var(--text-secondary)]">
+                    No verified available drivers match your search.
+                  </div>
+                ) : (
+                  <div
+                    role="radiogroup"
+                    aria-label="Available drivers"
+                    className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+                  >
+                    {filteredDrivers.map((drv) => {
+                      const blockedReason = getIneligibilityReason(drv);
+                      const eligible = !blockedReason;
+                      const selected = driverId === drv.id;
 
-                      <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-1.5 text-[11px]">
-                        <span
-                          className={`inline-flex items-center gap-1 font-semibold ${
-                            drv.is_verified
-                              ? "text-emerald-700"
-                              : "text-amber-700"
+                      return (
+                        <button
+                          key={drv.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          disabled={!eligible || submitting}
+                          onClick={() => {
+                            if (!eligible) return;
+                            setDriverId(drv.id);
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              driver_id: "",
+                            }));
+                          }}
+                          className={`rounded-xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${
+                            !eligible
+                              ? "cursor-not-allowed border-[var(--border)] bg-[var(--surface-muted)] opacity-60"
+                              : selected
+                                ? "border-[var(--primary)] bg-[var(--primary-soft)] ring-1 ring-[var(--primary)]"
+                                : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)]/60 hover:bg-[var(--surface-hover)]"
                           }`}
                         >
-                          {drv.is_verified ? (
-                            <ShieldCheck size={12} aria-hidden="true" />
-                          ) : (
-                            <ShieldAlert size={12} aria-hidden="true" />
-                          )}
-                          {drv.is_verified ? "Verified" : "Unverified"}
-                        </span>
-                        <span className="text-slate-500">
-                          {formatFieldLabel(drv.status)}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                                {drv.full_name || drv.email}
+                              </p>
+                              <p className="truncate text-[11.5px] text-[var(--text-secondary)]">
+                                {drv.email}
+                              </p>
+                            </div>
+                            {selected && (
+                              <CheckCircle2
+                                size={16}
+                                className="shrink-0 text-[var(--primary)]"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </div>
 
-            {fieldErrors.driver_id && (
-              <span className="form-field__error block" role="alert">
-                {fieldErrors.driver_id}
-              </span>
+                          <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+                            <div>
+                              <dt className="text-[var(--text-muted)]">
+                                Vehicle Type
+                              </dt>
+                              <dd className="font-medium text-[var(--text-primary)]">
+                                {formatFieldLabel(drv.vehicle_type)}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[var(--text-muted)]">
+                                Registration
+                              </dt>
+                              <dd className="font-medium text-[var(--text-primary)]">
+                                {drv.vehicle_no}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[var(--text-muted)]">
+                                Licence
+                              </dt>
+                              <dd className="truncate font-mono text-[var(--text-secondary)]">
+                                {drv.licence_no}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[var(--text-muted)]">
+                                Availability
+                              </dt>
+                              <dd
+                                className={`font-semibold ${
+                                  eligible
+                                    ? "text-emerald-600"
+                                    : "text-amber-600"
+                                }`}
+                              >
+                                {eligible ? "Available" : blockedReason}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          <div className="mt-2 flex items-center justify-between border-t border-[var(--border-subtle)] pt-1.5 text-[11px]">
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                drv.is_verified
+                                  ? "text-emerald-600"
+                                  : "text-amber-600"
+                              }`}
+                            >
+                              {drv.is_verified ? (
+                                <ShieldCheck size={12} aria-hidden="true" />
+                              ) : (
+                                <ShieldAlert size={12} aria-hidden="true" />
+                              )}
+                              {drv.is_verified ? "Verified" : "Unverified"}
+                            </span>
+                            <span className="text-[var(--text-secondary)]">
+                              {formatFieldLabel(drv.status)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {fieldErrors.driver_id && (
+                  <span className="form-field__error block" role="alert">
+                    {fieldErrors.driver_id}
+                  </span>
+                )}
+              </div>
             )}
           </div>
         )}

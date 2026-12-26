@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -60,7 +60,17 @@ from app.schemas.orders import (
     OrderUpdate,
 )
 from app.schemas.settings import normalize_phone_number
+from app.services.assignment_service import assign_manual_driver_to_locked_order
 from app.services.audit_service import record_audit_log
+from app.services.drivers_service import (
+    is_concurrency_conflict_error,
+    lock_user_and_driver,
+    release_driver_from_order,
+)
+from app.services.notifications_service import (
+    NOTIFIABLE_ORDER_EVENTS,
+    queue_order_notification_in_session,
+)
 from app.services.pricing_service import (
     calculate_order_pricing,
     quote_order_pricing,
@@ -840,6 +850,8 @@ async def transition_order_status(
     driver_email: str | None = None
     driver_vehicle_type = None
     driver_vehicle_no: str | None = None
+    assignment_mode = None
+    selection_strategy = None
 
     try:
         order = await db.scalar(
@@ -915,67 +927,20 @@ async def transition_order_status(
                     detail="driver_id is required when assigning an order.",
                 )
 
-            driver = await db.scalar(
-                select(Driver)
-                .where(Driver.id == payload.driver_id)
-                .with_for_update()
+            meta = await assign_manual_driver_to_locked_order(
+                db,
+                order=order,
+                driver_id=payload.driver_id,
+                now_utc=now_utc,
+                reason=payload.reason,
             )
-            if driver is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Selected driver not found.",
-                )
-
-            driver_user = await db.scalar(
-                select(User).where(User.id == driver.user_id)
-            )
-            if driver_user is None or not driver_user.is_active:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Selected driver account is inactive.",
-                )
-            if not driver.is_verified:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Selected driver is not verified.",
-                )
-            if driver.status != DriverStatus.AVAILABLE:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Selected driver is currently {driver.status.value}.",
-                )
-
-            active_order_id = await db.scalar(
-                select(Order.id)
-                .where(
-                    Order.driver_id == driver.id,
-                    Order.status.in_(
-                        [OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT]
-                    ),
-                    Order.id != order.id,
-                )
-                .limit(1)
-            )
-            if active_order_id is not None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Selected driver already has an active order.",
-                )
-
-            order.status = OrderStatus.ASSIGNED
-            order.driver_id = driver.id
-            order.assigned_at = now_utc
-            driver.status = DriverStatus.BUSY
-
-            driver_full_name = driver_user.full_name
-            driver_email = driver_user.email
-            driver_vehicle_type = driver.vehicle_type
-            driver_vehicle_no = driver.vehicle_no
-            driver_label = driver_user.full_name or driver_user.email
-            event_reason = (
-                payload.reason
-                or f"Assigned to driver {driver_label} ({driver.vehicle_no})."
-            )
+            driver_full_name = meta.driver_full_name
+            driver_email = meta.driver_email
+            driver_vehicle_type = meta.driver_vehicle_type
+            driver_vehicle_no = meta.driver_vehicle_no
+            event_reason = meta.event_reason
+            assignment_mode = meta.assignment_mode
+            selection_strategy = meta.selection_strategy
 
         elif (old_status, new_status) == (OrderStatus.ASSIGNED, OrderStatus.PENDING):
             if not payload.reason:
@@ -984,13 +949,16 @@ async def transition_order_status(
                     detail="A reason is required to unassign an order.",
                 )
             if order.driver_id is not None:
-                driver = await db.scalar(
-                    select(Driver)
-                    .where(Driver.id == order.driver_id)
-                    .with_for_update()
+                driver_user, driver = await lock_user_and_driver(
+                    db,
+                    driver_id=order.driver_id,
                 )
                 if driver is not None:
-                    driver.status = DriverStatus.AVAILABLE
+                    release_driver_from_order(
+                        driver,
+                        driver_user,
+                        now_utc=now_utc,
+                    )
             order.status = OrderStatus.PENDING
             order.driver_id = None
             order.assigned_at = None
@@ -1088,13 +1056,16 @@ async def transition_order_status(
             db.add(invoice)
 
             if order.driver_id is not None:
-                driver = await db.scalar(
-                    select(Driver)
-                    .where(Driver.id == order.driver_id)
-                    .with_for_update()
+                driver_user, driver = await lock_user_and_driver(
+                    db,
+                    driver_id=order.driver_id,
                 )
                 if driver is not None:
-                    driver.status = DriverStatus.AVAILABLE
+                    release_driver_from_order(
+                        driver,
+                        driver_user,
+                        now_utc=now_utc,
+                    )
 
             order.status = OrderStatus.DELIVERED
             order.delivered_at = now_utc
@@ -1110,15 +1081,19 @@ async def transition_order_status(
                     detail="Failure reason is required.",
                 )
             if order.driver_id is not None:
-                driver = await db.scalar(
-                    select(Driver)
-                    .where(Driver.id == order.driver_id)
-                    .with_for_update()
+                driver_user, driver = await lock_user_and_driver(
+                    db,
+                    driver_id=order.driver_id,
                 )
                 if driver is not None:
-                    driver.status = DriverStatus.AVAILABLE
+                    release_driver_from_order(
+                        driver,
+                        driver_user,
+                        now_utc=now_utc,
+                    )
             order.status = OrderStatus.FAILED
             order.failure_reason = payload.reason
+            order.failed_at = now_utc
 
         elif (old_status, new_status) == (
             OrderStatus.FAILED,
@@ -1137,6 +1112,7 @@ async def transition_order_status(
             order.driver_id = None
             order.assigned_at = None
             order.picked_up_at = None
+            order.failed_at = None
             event_reason = (
                 payload.reason
                 or f"Order queued for retry #{order.retry_count}."
@@ -1163,13 +1139,16 @@ async def transition_order_status(
                     detail="Cancellation reason is required.",
                 )
             if order.driver_id is not None:
-                driver = await db.scalar(
-                    select(Driver)
-                    .where(Driver.id == order.driver_id)
-                    .with_for_update()
+                driver_user, driver = await lock_user_and_driver(
+                    db,
+                    driver_id=order.driver_id,
                 )
                 if driver is not None:
-                    driver.status = DriverStatus.AVAILABLE
+                    release_driver_from_order(
+                        driver,
+                        driver_user,
+                        now_utc=now_utc,
+                    )
             order.status = OrderStatus.CANCELLED
 
         order.version += 1
@@ -1209,6 +1188,14 @@ async def transition_order_status(
             request_id=request_id,
         )
 
+        if new_status.value in NOTIFIABLE_ORDER_EVENTS:
+            await queue_order_notification_in_session(
+                db,
+                order=order,
+                event_type=new_status.value,
+                order_event_id=event.id,
+            )
+
         if order.driver_id is not None and driver_email is None:
             drv_row = (
                 await db.execute(
@@ -1246,6 +1233,16 @@ async def transition_order_status(
             status_code=409,
             detail="Order status update conflicted with an existing record.",
         ) from exc
+    except DBAPIError as exc:
+        await db.rollback()
+        if written_proof_path is not None:
+            written_proof_path.unlink(missing_ok=True)
+        if is_concurrency_conflict_error(exc):
+            raise HTTPException(
+                status_code=409,
+                detail="Order status update conflicted with a concurrent operation.",
+            ) from exc
+        raise
     except Exception:
         await db.rollback()
         if written_proof_path is not None:
@@ -1264,6 +1261,8 @@ async def transition_order_status(
         invoice_number=invoice_number,
         proof_id=proof_id,
         event_id=event.id,
+        assignment_mode=assignment_mode,
+        selection_strategy=selection_strategy,
     )
 
 

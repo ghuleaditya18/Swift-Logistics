@@ -18,6 +18,8 @@ from app.api.auth import router as auth_router
 
 from app.api.drivers import router as drivers_router
 
+from app.api.notifications import router as notifications_router
+
 from app.api.orders import router as orders_router
 
 from app.api.settings import router as settings_router
@@ -85,6 +87,11 @@ app.include_router(
 
 app.include_router(
     orders_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    notifications_router,
     prefix="/api/v1",
 )
 

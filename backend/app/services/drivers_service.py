@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import math
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import case, func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.driver import Driver
@@ -19,7 +20,7 @@ from app.schemas.drivers import (
     DriverUpdate,
 )
 from app.services.audit_service import record_audit_log
-from app.services.users_service import revoke_user_refresh_tokens
+from app.services.auth_service import revoke_user_refresh_tokens
 
 
 def _serialize_driver_row(
@@ -39,10 +40,143 @@ def _serialize_driver_row(
         licence_no=driver.licence_no,
         status=driver.status,
         is_verified=driver.is_verified,
+        idle_since=driver.idle_since,
         has_active_order=has_active_order,
         created_at=driver.created_at,
         updated_at=driver.updated_at,
     )
+
+
+def is_concurrency_conflict_error(exc: Exception) -> bool:
+    """Return True for PostgreSQL deadlock (40P01) or serialization failure (40001)."""
+    if not isinstance(exc, DBAPIError):
+        return False
+    pgcode = getattr(exc.orig, "pgcode", None)
+    return pgcode in ("40P01", "40001")
+
+
+async def lock_user_and_driver(
+    db: AsyncSession,
+    *,
+    user_id: UUID | None = None,
+    driver_id: UUID | None = None,
+    skip_locked: bool = False,
+) -> tuple[User | None, Driver | None]:
+    """Acquire User then Driver row locks deterministically to prevent deadlocks."""
+    if driver_id is not None:
+        resolved_user_id = await db.scalar(
+            select(Driver.user_id).where(Driver.id == driver_id)
+        )
+        if resolved_user_id is None:
+            return None, None
+        user = await db.scalar(
+            select(User)
+            .where(User.id == resolved_user_id)
+            .with_for_update(skip_locked=skip_locked)
+        )
+        if user is None:
+            return None, None
+        driver = await db.scalar(
+            select(Driver)
+            .where(Driver.id == driver_id)
+            .with_for_update(skip_locked=skip_locked)
+        )
+        return user, driver
+
+    if user_id is not None:
+        user = await db.scalar(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(skip_locked=skip_locked)
+        )
+        if user is None:
+            return None, None
+        driver = await db.scalar(
+            select(Driver)
+            .where(Driver.user_id == user.id)
+            .with_for_update(skip_locked=skip_locked)
+        )
+        return user, driver
+
+    return None, None
+
+
+async def has_active_order(
+    db: AsyncSession,
+    driver_id: UUID,
+    *,
+    exclude_order_id: UUID | None = None,
+) -> bool:
+    """Return True when the driver holds an assigned or in-transit order."""
+    stmt = select(Order.id).where(
+        Order.driver_id == driver_id,
+        Order.status.in_([OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT]),
+    )
+    if exclude_order_id is not None:
+        stmt = stmt.where(Order.id != exclude_order_id)
+    return bool(await db.scalar(stmt.limit(1)))
+
+
+async def ensure_no_active_order_for_driver(
+    db: AsyncSession,
+    driver_id: UUID,
+    *,
+    detail: str,
+) -> None:
+    """Raise HTTP 409 when a driver has an assigned or in-transit order."""
+    if await has_active_order(db, driver_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=detail,
+        )
+
+
+def set_driver_availability_status(
+    driver: Driver,
+    new_status: DriverStatus,
+    *,
+    now_utc: datetime | None = None,
+    is_active: bool = True,
+) -> None:
+    """Update driver availability status while maintaining inactive and idle rules."""
+    effective_status = (
+        DriverStatus.OFFLINE
+        if not is_active and new_status == DriverStatus.AVAILABLE
+        else new_status
+    )
+    previous_status = driver.status
+    driver.status = effective_status
+    if effective_status == DriverStatus.AVAILABLE:
+        if previous_status != DriverStatus.AVAILABLE:
+            driver.idle_since = now_utc or datetime.now(timezone.utc)
+    else:
+        driver.idle_since = None
+
+
+def release_driver_from_order(
+    driver: Driver,
+    driver_user: User | None,
+    *,
+    now_utc: datetime | None = None,
+) -> None:
+    """Return active busy driver to available without activating inactive ones."""
+    user_active = bool(driver_user is not None and driver_user.is_active)
+    if not user_active:
+        set_driver_availability_status(
+            driver,
+            DriverStatus.OFFLINE,
+            now_utc=now_utc,
+            is_active=False,
+        )
+        return
+
+    if driver.status == DriverStatus.BUSY:
+        set_driver_availability_status(
+            driver,
+            DriverStatus.AVAILABLE,
+            now_utc=now_utc,
+            is_active=True,
+        )
 
 
 async def list_drivers(
@@ -168,60 +302,80 @@ async def update_driver(
     ip_address: str | None = None,
     request_id: str | None = None,
 ) -> DriverResponse:
-    row = (
-        await db.execute(
-            select(Driver, User)
-            .join(User, Driver.user_id == User.id)
-            .where(Driver.id == driver_id)
-            .with_for_update()
-        )
-    ).one_or_none()
-
-    if row is None:
-        raise HTTPException(status_code=404, detail="Driver not found.")
-
-    driver, user = row
-
-    has_active = bool(
-        await db.scalar(
-            select(Order.id)
-            .where(
-                Order.driver_id == driver.id,
-                Order.status.in_([OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT]),
-            )
-            .limit(1)
-        )
-    )
-
     updates = payload.model_dump(exclude_unset=True)
 
-    if has_active:
-        if updates.get("is_active") is False:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot deactivate a driver with an active order.",
-            )
-        if updates.get("status") == DriverStatus.AVAILABLE:
+    try:
+        user, driver = await lock_user_and_driver(db, driver_id=driver_id)
+        if driver is None or user is None:
+            raise HTTPException(status_code=404, detail="Driver not found.")
+
+        has_active = await has_active_order(db, driver.id)
+
+        if has_active:
+            if updates.get("is_active") is False:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot deactivate a driver with an active order.",
+                )
+            if updates.get("is_verified") is False:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot unverify a driver with an active order.",
+                )
+            if updates.get("status") == DriverStatus.AVAILABLE:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Cannot mark driver Available while assigned "
+                        "to an active order."
+                    ),
+                )
+            if updates.get("status") == DriverStatus.OFFLINE:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Cannot mark driver Offline while assigned "
+                        "to an active order."
+                    ),
+                )
+
+        if (
+            updates.get("status") == DriverStatus.BUSY
+            and driver.status != DriverStatus.BUSY
+        ):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "Cannot mark driver Available while assigned "
-                    "to an active order."
+                    "Driver status 'busy' is managed automatically "
+                    "by order assignment."
                 ),
             )
 
-    old_snapshot = {
-        "full_name": user.full_name,
-        "email": user.email,
-        "is_active": user.is_active,
-        "licence_no": driver.licence_no,
-        "vehicle_type": driver.vehicle_type.value,
-        "vehicle_no": driver.vehicle_no,
-        "status": driver.status.value,
-        "is_verified": driver.is_verified,
-    }
+        effective_is_active = (
+            updates["is_active"]
+            if updates.get("is_active") is not None
+            else user.is_active
+        )
+        if (
+            not effective_is_active
+            and updates.get("status") == DriverStatus.AVAILABLE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot mark an inactive driver as Available.",
+            )
 
-    try:
+        old_snapshot = {
+            "full_name": user.full_name,
+            "email": user.email,
+            "is_active": user.is_active,
+            "licence_no": driver.licence_no,
+            "vehicle_type": driver.vehicle_type.value,
+            "vehicle_no": driver.vehicle_no,
+            "status": driver.status.value,
+            "is_verified": driver.is_verified,
+        }
+
         if "full_name" in updates and updates["full_name"] is not None:
             user.full_name = updates["full_name"]
         if updates.get("email") is not None:
@@ -235,7 +389,17 @@ async def update_driver(
         if updates.get("vehicle_no") is not None:
             driver.vehicle_no = updates["vehicle_no"]
         if updates.get("status") is not None:
-            driver.status = updates["status"]
+            set_driver_availability_status(
+                driver,
+                updates["status"],
+                is_active=user.is_active,
+            )
+        elif user.is_active is False:
+            set_driver_availability_status(
+                driver,
+                DriverStatus.OFFLINE,
+                is_active=False,
+            )
         if updates.get("is_verified") is not None:
             driver.is_verified = updates["is_verified"]
 
@@ -253,18 +417,39 @@ async def update_driver(
             "is_verified": driver.is_verified,
         }
 
+        changed_keys = [
+            key
+            for key in set(old_snapshot) | set(new_snapshot)
+            if old_snapshot.get(key) != new_snapshot.get(key)
+        ]
+
         subject_ref = (
             f"{user.full_name} ({user.email})" if user.full_name else user.email
         )
+
+        non_status_sync_keys = [
+            key for key in changed_keys if key != "status" or "status" in updates
+        ]
+
+        if non_status_sync_keys == ["is_active"]:
+            audit_action = "ACTIVATE" if user.is_active else "DEACTIVATE"
+            audit_desc = (
+                f"Activated driver {subject_ref}."
+                if user.is_active
+                else f"Deactivated driver {subject_ref}."
+            )
+        else:
+            audit_action = "UPDATE"
+            audit_desc = f"Updated driver {subject_ref}."
 
         await record_audit_log(
             db,
             actor=actor,
             module="Drivers",
-            action="UPDATE",
+            action=audit_action,
             entity_type="driver",
             entity_id=driver.id,
-            description=f"Updated driver {subject_ref}.",
+            description=audit_desc,
             old_values=old_snapshot,
             new_values=new_snapshot,
             ip_address=ip_address,
@@ -274,12 +459,23 @@ async def update_driver(
         await db.commit()
         await db.refresh(driver)
         await db.refresh(user)
+    except HTTPException:
+        await db.rollback()
+        raise
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email or driver licence number already exists.",
         ) from exc
+    except DBAPIError as exc:
+        await db.rollback()
+        if is_concurrency_conflict_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Driver update conflicted with a concurrent operation.",
+            ) from exc
+        raise
     except Exception:
         await db.rollback()
         raise

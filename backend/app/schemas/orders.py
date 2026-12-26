@@ -271,6 +271,7 @@ class OrderResponse(BaseModel):
     assigned_at: datetime | None = None
     picked_up_at: datetime | None = None
     delivered_at: datetime | None = None
+    failed_at: datetime | None = None
     version: int
     archived_at: datetime | None = None
     archived_by_id: UUID | None = None
@@ -372,10 +373,41 @@ class OrderStatusUpdateRequest(BaseModel):
         return value
 
 
+class OrderAssignRequest(BaseModel):
+    mode: Literal["manual", "automatic"] = "manual"
+    driver_id: UUID | None = None
+    reason: str | None = Field(default=None, max_length=1000)
+    expected_version: int | None = Field(default=None, ge=1)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def strip_optional_reason(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+    @model_validator(mode="after")
+    def validate_mode_and_driver(self):
+        if self.mode == "manual" and self.driver_id is None:
+            raise ValueError(
+                "driver_id is required when assignment mode is 'manual'."
+            )
+        if self.mode == "automatic" and self.driver_id is not None:
+            raise ValueError(
+                "driver_id must not be provided when assignment mode is 'automatic'."
+            )
+        return self
+
+
 class OrderStatusTransitionResponse(OrderResponse):
     invoice_number: str | None = None
     proof_id: UUID | None = None
     event_id: UUID | None = None
+    assignment_mode: Literal["manual", "automatic"] | None = None
+    selection_strategy: str | None = None
 
 
 class OrderEventItem(BaseModel):

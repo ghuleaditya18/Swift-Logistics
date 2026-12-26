@@ -57,6 +57,18 @@ class Settings(BaseSettings):
     GEOAPIFY_TRAFFIC_MODEL: Literal["free_flow", "approximated"] = "approximated"
     PROOF_UPLOAD_DIR: str = "uploads/proofs"
 
+    # Notification & background worker settings
+    NOTIFICATION_PROVIDER: str = "fake"
+    NOTIFICATION_MAX_RETRIES: int = 3
+    NOTIFICATION_RETRY_DELAY_SECONDS: int = 60
+    WORKER_NOTIFICATION_POLL_SECONDS: int = 30
+    WORKER_DISPATCH_BATCH_SIZE: int = 25
+    WORKER_STALE_TRANSIT_BATCH_SIZE: int = 50
+    WORKER_RETRY_BATCH_SIZE: int = 50
+    WORKER_INVOICE_REMINDER_BATCH_SIZE: int = 50
+    WORKER_NOTIFICATION_BATCH_SIZE: int = 50
+    WORKER_HEARTBEAT_FILE: str = "/tmp/swift_worker_heartbeat"
+
     @field_validator("GEOAPIFY_TRAFFIC_MODEL", mode="before")
     @classmethod
     def normalize_traffic_model(cls, value):

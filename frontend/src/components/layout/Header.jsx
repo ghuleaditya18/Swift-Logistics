@@ -112,7 +112,7 @@ function Header({
           {resolvedTheme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
         </button>
 
-        {role === "admin" && (
+        {(role === "admin" || role === "dispatcher") && (
           <button
             type="button"
             className="app-header__icon-button"

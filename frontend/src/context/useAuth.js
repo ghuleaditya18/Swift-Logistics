@@ -30,6 +30,7 @@ const ROLE_ROUTE_ALLOWLIST = {
     "/orders/new",
     "/live-map",
     "/invoices",
+    "/notifications",
     "/reports",
   ],
   driver: ["/jobs", "/job-history", "/location"],

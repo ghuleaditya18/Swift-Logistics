@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   Search,
   Plus,
@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Eye,
   EyeOff,
+  UserX,
+  UserCheck,
 } from "lucide-react";
 
 import DataTable from "../../components/common/DataTable";
@@ -19,6 +21,7 @@ import Button from "../../components/common/Button";
 import SummaryCard from "../../components/common/SummaryCard";
 import PaginationBar from "../../components/common/PaginationBar";
 import { SelectInput, TextInput } from "../../components/common/FormField";
+import { AuthContext } from "../../context/useAuth";
 import { getDrivers, updateDriver } from "../../api/drivers";
 import { createUser } from "../../api/users";
 import {
@@ -41,6 +44,11 @@ const VEHICLE_OPTIONS = [
 const DRIVER_STATUS_OPTIONS = [
   { value: "available", label: "Available" },
   { value: "busy", label: "Busy" },
+  { value: "offline", label: "Offline" },
+];
+
+const MANUAL_DRIVER_STATUS_OPTIONS = [
+  { value: "available", label: "Available" },
   { value: "offline", label: "Offline" },
 ];
 
@@ -103,6 +111,9 @@ function VerificationBadge({ verified }) {
 }
 
 function Drivers() {
+  const auth = useContext(AuthContext);
+  const isAdmin = auth ? auth.role === "admin" : true;
+
   const [drivers, setDrivers] = useState([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
@@ -124,6 +135,7 @@ function Drivers() {
   const [statusFilter, setStatusFilter] = useState("");
   const [vehicleFilter, setVehicleFilter] = useState("");
   const [verifiedFilter, setVerifiedFilter] = useState("");
+  const [activeFilter, setActiveFilter] = useState("");
 
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
@@ -141,6 +153,12 @@ function Drivers() {
   const [saving, setSaving] = useState(false);
   const [dialogError, setDialogError] = useState("");
 
+  // Verify & Account Deactivation/Activation states
+  const [verifyingId, setVerifyingId] = useState(null);
+  const [pendingAccountDriver, setPendingAccountDriver] = useState(null);
+  const [togglingAccount, setTogglingAccount] = useState(false);
+  const [accountDialogError, setAccountDialogError] = useState("");
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setSearch(searchInput.trim());
@@ -157,6 +175,9 @@ function Drivers() {
     if (vehicleFilter) params.vehicle_type = vehicleFilter;
     if (verifiedFilter !== "") {
       params.is_verified = verifiedFilter === "true";
+    }
+    if (activeFilter !== "") {
+      params.is_active = activeFilter === "true";
     }
 
     const timer = window.setTimeout(() => {
@@ -194,7 +215,15 @@ function Drivers() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [page, search, statusFilter, vehicleFilter, verifiedFilter, reloadKey]);
+  }, [
+    page,
+    search,
+    statusFilter,
+    vehicleFilter,
+    verifiedFilter,
+    activeFilter,
+    reloadKey,
+  ]);
 
   const resetFilters = () => {
     setSearchInput("");
@@ -202,6 +231,7 @@ function Drivers() {
     setStatusFilter("");
     setVehicleFilter("");
     setVerifiedFilter("");
+    setActiveFilter("");
     setPage(1);
   };
 
@@ -320,10 +350,12 @@ function Drivers() {
         licence_no: editForm.licence_no.trim(),
         vehicle_type: editForm.vehicle_type,
         vehicle_no: editForm.vehicle_no.trim(),
-        status: editForm.status,
         is_verified: Boolean(editForm.is_verified),
         is_active: Boolean(editForm.is_active),
       };
+      if (editingDriver.status !== "busy") {
+        payload.status = editForm.is_active ? editForm.status : "offline";
+      }
       if (trimmedName) {
         payload.full_name = trimmedName;
       }
@@ -346,7 +378,9 @@ function Drivers() {
   };
 
   const handleToggleVerify = async (drv) => {
+    if (!isAdmin || verifyingId === drv.id) return;
     try {
+      setVerifyingId(drv.id);
       setError("");
       setSuccess("");
       const nextVerified = !drv.is_verified;
@@ -359,6 +393,50 @@ function Drivers() {
       setReloadKey((k) => k + 1);
     } catch (err) {
       setError(getErrorMessage(err, "Unable to update driver verification."));
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const openAccountStatusDialog = (drv) => {
+    if (!isAdmin) return;
+    setPendingAccountDriver(drv);
+    setAccountDialogError("");
+  };
+
+  const closeAccountStatusDialog = () => {
+    if (togglingAccount) return;
+    setPendingAccountDriver(null);
+    setAccountDialogError("");
+  };
+
+  const handleConfirmAccountToggle = async () => {
+    if (!pendingAccountDriver || togglingAccount) return;
+    const nextActive = !pendingAccountDriver.is_active;
+
+    try {
+      setTogglingAccount(true);
+      setAccountDialogError("");
+      setError("");
+      setSuccess("");
+
+      const updated = await updateDriver(pendingAccountDriver.id, {
+        is_active: nextActive,
+      });
+
+      setPendingAccountDriver(null);
+      setSuccess(
+        `${updated.full_name || updated.email} account ${
+          nextActive ? "activated" : "deactivated"
+        }.`,
+      );
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setAccountDialogError(
+        getErrorMessage(err, "Unable to update driver account status."),
+      );
+    } finally {
+      setTogglingAccount(false);
     }
   };
 
@@ -420,52 +498,81 @@ function Drivers() {
       width: "14%",
       render: (val) => <VerificationBadge verified={val} />,
     },
-    {
-      key: "actions",
-      label: "Actions",
-      width: "13%",
-      headerClassName: "text-right!",
-      cellClassName: "text-right!",
-      render: (_, drv) => (
-        <div className="inline-flex items-center justify-end gap-1.5">
-          <Button
-            size="small"
-            variant="secondary"
-            onClick={() => handleToggleVerify(drv)}
-            className="h-8! min-h-8! px-2.5! text-xs!"
-          >
-            {drv.is_verified ? "Unverify" : "Verify"}
-          </Button>
-          <button
-            type="button"
-            onClick={() => openEditModal(drv)}
-            aria-label={`Edit ${drv.full_name || drv.email}`}
-            title="Edit Driver"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
-          >
-            <Pencil size={14} aria-hidden="true" />
-          </button>
-        </div>
-      ),
-    },
+    ...(isAdmin
+      ? [
+          {
+            key: "actions",
+            label: "Actions",
+            width: "16%",
+            headerClassName: "text-right!",
+            cellClassName: "text-right!",
+            render: (_, drv) => (
+              <div className="inline-flex items-center justify-end gap-1.5">
+                <Button
+                  size="small"
+                  variant="secondary"
+                  disabled={verifyingId === drv.id}
+                  onClick={() => handleToggleVerify(drv)}
+                  className="h-8! min-h-8! px-2.5! text-xs!"
+                >
+                  {verifyingId === drv.id
+                    ? "Saving..."
+                    : drv.is_verified
+                      ? "Unverify"
+                      : "Verify"}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => openEditModal(drv)}
+                  aria-label={`Edit ${drv.full_name || drv.email}`}
+                  title="Edit Driver"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAccountStatusDialog(drv)}
+                  aria-label={`${drv.is_active ? "Deactivate" : "Activate"} ${
+                    drv.full_name || drv.email
+                  }`}
+                  title={
+                    drv.is_active ? "Deactivate Driver" : "Activate Driver"
+                  }
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white transition ${
+                    drv.is_active
+                      ? "text-slate-600 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700"
+                      : "text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                  }`}
+                >
+                  {drv.is_active ? (
+                    <UserX size={14} aria-hidden="true" />
+                  ) : (
+                    <UserCheck size={14} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
     <div className="page-shell">
       <div className="page-toolbar">
         <div className="page-toolbar__copy">
-          <p className="page-toolbar__subtitle">
-            Manage driver profiles, vehicle registrations, availability, and
-            verification status.
-          </p>
+          
         </div>
 
-        <div className="page-toolbar__actions">
-          <Button size="small" onClick={openCreateModal}>
-            <Plus size={15} aria-hidden="true" />
-            <span>Add Driver</span>
-          </Button>
-        </div>
+        {isAdmin && (
+          <div className="page-toolbar__actions">
+            <Button size="small" onClick={openCreateModal}>
+              <Plus size={15} aria-hidden="true" />
+              <span>Add Driver</span>
+            </Button>
+          </div>
+        )}
       </div>
 
       {success && (
@@ -589,6 +696,20 @@ function Drivers() {
               <option value="false">Unverified</option>
             </select>
 
+            <select
+              value={activeFilter}
+              onChange={(e) => {
+                setActiveFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by account status"
+              className="filter-control w-full min-w-0 sm:w-36"
+            >
+              <option value="">All Accounts</option>
+              <option value="true">Active</option>
+              <option value="false">Inactive</option>
+            </select>
+
             <div className="col-span-2 flex justify-end sm:col-span-1">
               <Button variant="secondary" size="small" onClick={resetFilters}>
                 <RotateCcw size={14} aria-hidden="true" />
@@ -635,24 +756,43 @@ function Drivers() {
                     <div className="flex flex-col items-end gap-1">
                       <DriverStatusBadge status={drv.status} />
                       <VerificationBadge verified={drv.is_verified} />
+                      {!drv.is_active && (
+                        <span className="text-[11px] font-medium text-red-600">
+                          Account Inactive
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      onClick={() => handleToggleVerify(drv)}
-                    >
-                      {drv.is_verified ? "Unverify" : "Verify"}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      onClick={() => openEditModal(drv)}
-                    >
-                      Edit
-                    </Button>
-                  </div>
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        disabled={verifyingId === drv.id}
+                        onClick={() => handleToggleVerify(drv)}
+                      >
+                        {verifyingId === drv.id
+                          ? "Saving..."
+                          : drv.is_verified
+                            ? "Unverify"
+                            : "Verify"}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        onClick={() => openEditModal(drv)}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        onClick={() => openAccountStatusDialog(drv)}
+                      >
+                        {drv.is_active ? "Deactivate" : "Activate"}
+                      </Button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
@@ -932,7 +1072,21 @@ function Drivers() {
               onChange={(e) =>
                 setEditForm((p) => ({ ...p, status: e.target.value }))
               }
-              options={DRIVER_STATUS_OPTIONS}
+              options={
+                editingDriver?.status === "busy"
+                  ? [{ value: "busy", label: "Busy (Active Order)" }]
+                  : MANUAL_DRIVER_STATUS_OPTIONS
+              }
+              disabled={
+                editingDriver?.status === "busy" || !editForm.is_active || saving
+              }
+              hint={
+                editingDriver?.status === "busy"
+                  ? "Managed automatically by order assignment."
+                  : !editForm.is_active
+                    ? "Inactive drivers remain offline."
+                    : undefined
+              }
               required
             />
           </div>
@@ -957,12 +1111,15 @@ function Drivers() {
               name="edit_is_active"
               label="Account Status"
               value={String(editForm.is_active)}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextActive = e.target.value === "true";
                 setEditForm((p) => ({
                   ...p,
-                  is_active: e.target.value === "true",
-                }))
-              }
+                  is_active: nextActive,
+                  status:
+                    !nextActive && p.status !== "busy" ? "offline" : p.status,
+                }));
+              }}
               options={[
                 { value: "true", label: "Active" },
                 { value: "false", label: "Inactive" },
@@ -970,6 +1127,67 @@ function Drivers() {
             />
           </div>
         </form>
+      </Dialog>
+
+      {/* Deactivate / Activate Driver Confirmation Dialog */}
+      <Dialog
+        open={Boolean(pendingAccountDriver)}
+        onClose={togglingAccount ? undefined : closeAccountStatusDialog}
+        title={
+          pendingAccountDriver?.is_active
+            ? "Deactivate Driver"
+            : "Activate Driver"
+        }
+        description={
+          pendingAccountDriver
+            ? `${pendingAccountDriver.full_name || pendingAccountDriver.email} (${pendingAccountDriver.licence_no})`
+            : undefined
+        }
+        size="small"
+        closeOnOverlay={!togglingAccount}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={togglingAccount}
+              onClick={closeAccountStatusDialog}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={pendingAccountDriver?.is_active ? "danger" : "primary"}
+              loading={togglingAccount}
+              disabled={togglingAccount}
+              onClick={handleConfirmAccountToggle}
+            >
+              {pendingAccountDriver?.is_active ? "Deactivate" : "Activate"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2.5 text-xs leading-relaxed text-slate-600">
+          {accountDialogError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 p-2.5 font-medium text-red-700"
+            >
+              {accountDialogError}
+            </div>
+          )}
+
+          {pendingAccountDriver?.is_active ? (
+            <p>
+              Deactivating this driver revokes active sessions, sets driver
+              status to Offline, and blocks new order assignments. Drivers with
+              an active order cannot be deactivated.
+            </p>
+          ) : (
+            <p>
+              Activating this driver restores account sign-in access. The
+              driver remains Offline until marked Available.
+            </p>
+          )}
+        </div>
       </Dialog>
     </div>
   );

@@ -243,7 +243,8 @@ async def test_all_refused_and_allowed_transition_pairs(status_test_env):
     client = status_test_env["client"]
     tokens = status_test_env["tokens"]
     driver1_id = status_test_env["driver1_id"]
-    driver2_id = status_test_env["driver2_id"]
+    unverified_id = status_test_env["unverified_driver_id"]
+    offline_id = status_test_env["offline_driver_id"]
     create_order = status_test_env["create_order"]
     SessionLocal = status_test_env["session_factory"]
 
@@ -263,9 +264,9 @@ async def test_all_refused_and_allowed_transition_pairs(status_test_env):
     refused_count = 0
     for old_st in all_statuses:
         assigned_drv = (
-            driver2_id
-            if old_st in (OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT)
-            else None
+            unverified_id
+            if old_st == OrderStatus.ASSIGNED
+            else (offline_id if old_st == OrderStatus.IN_TRANSIT else None)
         )
         ord_obj = await create_order(status=old_st, driver_id=assigned_drv)
         for new_st in all_statuses:
@@ -447,6 +448,7 @@ async def test_status_validation_rbac_retry_limit_and_driver_constraints(
     client = status_test_env["client"]
     tokens = status_test_env["tokens"]
     driver1_id = status_test_env["driver1_id"]
+    driver2_id = status_test_env["driver2_id"]
     unverified_id = status_test_env["unverified_driver_id"]
     offline_id = status_test_env["offline_driver_id"]
     create_order = status_test_env["create_order"]
@@ -458,7 +460,7 @@ async def test_status_validation_rbac_retry_limit_and_driver_constraints(
     )
     ord_transit = await create_order(
         status=OrderStatus.IN_TRANSIT,
-        driver_id=driver1_id,
+        driver_id=driver2_id,
     )
 
     # Unauthenticated -> 401
@@ -563,7 +565,7 @@ async def test_status_validation_rbac_retry_limit_and_driver_constraints(
     assert (
         await client.post(
             f"/api/v1/orders/{ord_transit.id}/status",
-            headers=_auth_header(tokens["driver1"]),
+            headers=_auth_header(tokens["driver2"]),
             json={"status": "failed"},
         )
     ).status_code == 422
@@ -572,7 +574,7 @@ async def test_status_validation_rbac_retry_limit_and_driver_constraints(
     assert (
         await client.post(
             f"/api/v1/orders/{ord_transit.id}/status",
-            headers=_auth_header(tokens["driver1"]),
+            headers=_auth_header(tokens["driver2"]),
             data={"status": "delivered", "receiver_name": "A", "proof_type": "photo"},
             files={"proof_file": ("proof.png", PNG_1X1_BYTES, "image/png")},
         )
@@ -581,7 +583,7 @@ async def test_status_validation_rbac_retry_limit_and_driver_constraints(
     assert (
         await client.post(
             f"/api/v1/orders/{ord_transit.id}/status",
-            headers=_auth_header(tokens["driver1"]),
+            headers=_auth_header(tokens["driver2"]),
             data={
                 "status": "delivered",
                 "receiver_name": "Valid Receiver",

@@ -1,18 +1,24 @@
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import case, delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.security import hash_password
 from app.models.user import User
 from app.models.driver import Driver
-from app.models.enums import UserRole
-from app.models.refresh_token import RefreshToken
+from app.models.enums import DriverStatus, UserRole
 from app.schemas.users import UserCreate, UserUpdate
 from app.services.audit_service import record_audit_log
+from app.services.auth_service import revoke_user_refresh_tokens
+from app.services.drivers_service import (
+    ensure_no_active_order_for_driver,
+    is_concurrency_conflict_error,
+    lock_user_and_driver,
+    set_driver_availability_status,
+)
 
 
 def _serialize_user(user: User) -> dict:
@@ -142,20 +148,6 @@ async def list_users(
             "drivers": summary["drivers"] or 0,
         },
     }
-
-
-async def revoke_user_refresh_tokens(
-    db: AsyncSession,
-    user_id: UUID,
-):
-    await db.execute(
-        update(RefreshToken)
-        .where(
-            RefreshToken.user_id == user_id,
-            RefreshToken.revoked_at.is_(None),
-        )
-        .values(revoked_at=func.now())
-    )
 
 
 async def create_user(
@@ -290,59 +282,64 @@ async def update_user(
     ip_address: str | None = None,
     request_id: str | None = None,
 ):
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .with_for_update()
-    )
-
-    user = result.scalar_one_or_none()
-
-    if user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found.",
-        )
-
-    old_driver = await db.scalar(
-        select(Driver).where(Driver.user_id == user.id)
-    )
-
-    old_snapshot: dict[str, object] = {
-        "full_name": user.full_name,
-        "email": user.email,
-        "role": user.role.value,
-        "is_active": user.is_active,
-    }
-    if old_driver is not None:
-        old_snapshot["licence_no"] = old_driver.licence_no
-        old_snapshot["vehicle_type"] = old_driver.vehicle_type.value
-        old_snapshot["vehicle_no"] = old_driver.vehicle_no
-
     updates = payload.model_dump(exclude_unset=True)
 
-    new_role = updates.get("role", user.role)
-    new_active_status = updates.get(
-        "is_active",
-        user.is_active,
-    )
-
-    # Protect the last active administrator.
-    will_lose_admin_access = (
-        user.role == UserRole.ADMIN
-        and user.is_active
-        and (
-            new_role != UserRole.ADMIN
-            or new_active_status is False
-        )
-    )
-
-    if will_lose_admin_access:
-        await protect_last_active_admin(db, user)
-
-    driver_details = updates.pop("driver_details", None)
-
     try:
+        user, old_driver = await lock_user_and_driver(db, user_id=user_id)
+
+        if user is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found.",
+            )
+
+        old_snapshot: dict[str, object] = {
+            "full_name": user.full_name,
+            "email": user.email,
+            "role": user.role.value,
+            "is_active": user.is_active,
+        }
+        if old_driver is not None:
+            old_snapshot["licence_no"] = old_driver.licence_no
+            old_snapshot["vehicle_type"] = old_driver.vehicle_type.value
+            old_snapshot["vehicle_no"] = old_driver.vehicle_no
+
+        new_role = updates.get("role", user.role)
+        new_active_status = updates.get(
+            "is_active",
+            user.is_active,
+        )
+
+        # Protect the last active administrator.
+        will_lose_admin_access = (
+            user.role == UserRole.ADMIN
+            and user.is_active
+            and (
+                new_role != UserRole.ADMIN
+                or new_active_status is False
+            )
+        )
+
+        if will_lose_admin_access:
+            await protect_last_active_admin(db, user)
+
+        # Prevent bypassing driver active-order protections via /users.
+        if old_driver is not None:
+            if new_active_status is False:
+                await ensure_no_active_order_for_driver(
+                    db,
+                    old_driver.id,
+                    detail="Cannot deactivate a driver with an active order.",
+                )
+            if new_role != UserRole.DRIVER:
+                await ensure_no_active_order_for_driver(
+                    db,
+                    old_driver.id,
+                    detail="Cannot change role of a driver with an active order.",
+                )
+
+        driver_details = updates.pop("driver_details", None)
+
         # Update full name.
         if "full_name" in updates and updates["full_name"] is not None:
             user.full_name = updates["full_name"]
@@ -390,12 +387,18 @@ async def update_user(
         # Do not delete an existing Driver record when changing roles.
         # Historical order and delivery records may reference it.
 
-        # Revoke sessions when the account becomes inactive.
+        # Revoke sessions and take driver offline when inactive.
         if user.is_active is False:
             await revoke_user_refresh_tokens(
                 db,
                 user.id,
             )
+            if driver is not None:
+                set_driver_availability_status(
+                    driver,
+                    DriverStatus.OFFLINE,
+                    is_active=False,
+                )
 
         new_snapshot: dict[str, object] = {
             "full_name": user.full_name,
@@ -459,6 +462,10 @@ async def update_user(
             )
         ).scalar_one()
 
+    except HTTPException:
+        await db.rollback()
+        raise
+
     except IntegrityError:
         await db.rollback()
 
@@ -466,6 +473,15 @@ async def update_user(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email or driver licence number already exists.",
         )
+
+    except DBAPIError as exc:
+        await db.rollback()
+        if is_concurrency_conflict_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User update conflicted with a concurrent operation.",
+            ) from exc
+        raise
 
     except Exception:
         await db.rollback()
@@ -481,58 +497,86 @@ async def deactivate_user(
     ip_address: str | None = None,
     request_id: str | None = None,
 ):
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .with_for_update()
-    )
+    try:
+        user, driver = await lock_user_and_driver(db, user_id=user_id)
 
-    user = result.scalar_one_or_none()
+        if user is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found.",
+            )
 
-    if user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found.",
+        if driver is not None:
+            await ensure_no_active_order_for_driver(
+                db,
+                driver.id,
+                detail="Cannot deactivate a driver with an active order.",
+            )
+
+        if not user.is_active:
+            if driver is not None and driver.status != DriverStatus.OFFLINE:
+                set_driver_availability_status(
+                    driver,
+                    DriverStatus.OFFLINE,
+                    is_active=False,
+                )
+                await db.commit()
+            else:
+                await db.rollback()
+            return {
+                "message": "User is already inactive."
+            }
+
+        if user.role == UserRole.ADMIN:
+            await protect_last_active_admin(db, user)
+
+        is_driver = user.role == UserRole.DRIVER or driver is not None
+        driver_id = driver.id if driver is not None else None
+
+        user.is_active = False
+
+        await revoke_user_refresh_tokens(
+            db,
+            user.id,
         )
 
-    if not user.is_active:
-        return {
-            "message": "User is already inactive."
-        }
+        if driver is not None:
+            set_driver_availability_status(
+                driver,
+                DriverStatus.OFFLINE,
+                is_active=False,
+            )
 
-    if user.role == UserRole.ADMIN:
-        await protect_last_active_admin(db, user)
+        subject_label = "driver" if is_driver else "user"
+        await record_audit_log(
+            db,
+            actor=actor,
+            module="Drivers" if is_driver else "Users",
+            action="DEACTIVATE",
+            entity_type="driver" if is_driver else "user",
+            entity_id=driver_id or user.id,
+            description=f"Deactivated {subject_label} {_display_user_ref(user)}.",
+            old_values={"is_active": True, "role": user.role.value},
+            new_values={"is_active": False, "role": user.role.value},
+            ip_address=ip_address,
+            request_id=request_id,
+        )
 
-    is_driver = user.role == UserRole.DRIVER
-    driver_id = (
-        await db.scalar(select(Driver.id).where(Driver.user_id == user.id))
-        if is_driver
-        else None
-    )
-
-    user.is_active = False
-
-    await revoke_user_refresh_tokens(
-        db,
-        user.id,
-    )
-
-    subject_label = "driver" if is_driver else "user"
-    await record_audit_log(
-        db,
-        actor=actor,
-        module="Drivers" if is_driver else "Users",
-        action="DEACTIVATE",
-        entity_type="driver" if is_driver else "user",
-        entity_id=driver_id or user.id,
-        description=f"Deactivated {subject_label} {_display_user_ref(user)}.",
-        old_values={"is_active": True, "role": user.role.value},
-        new_values={"is_active": False, "role": user.role.value},
-        ip_address=ip_address,
-        request_id=request_id,
-    )
-
-    await db.commit()
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except DBAPIError as exc:
+        await db.rollback()
+        if is_concurrency_conflict_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User deactivation conflicted with a concurrent operation.",
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
     return {
         "message": "User deactivated successfully."
@@ -546,66 +590,78 @@ async def delete_user(
     ip_address: str | None = None,
     request_id: str | None = None,
 ):
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .with_for_update()
-    )
+    try:
+        user, driver = await lock_user_and_driver(db, user_id=user_id)
 
-    user = result.scalar_one_or_none()
+        if user is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found.",
+            )
 
-    if user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found.",
+        if user.role == UserRole.ADMIN:
+            await protect_last_active_admin(
+                db,
+                user,
+                detail="The last active administrator cannot be deleted.",
+            )
+
+        if driver is not None:
+            await ensure_no_active_order_for_driver(
+                db,
+                driver.id,
+                detail="Cannot delete a driver with an active order.",
+            )
+
+        is_driver = user.role == UserRole.DRIVER or driver is not None
+        driver_id = driver.id if driver is not None else None
+
+        deleted_snapshot = {
+            "full_name": user.full_name,
+            "email": user.email,
+            "role": user.role.value,
+            "is_active": user.is_active,
+        }
+
+        await db.execute(
+            delete(User).where(User.id == user.id)
         )
 
-    if user.role == UserRole.ADMIN:
-        await protect_last_active_admin(
+        subject_label = "driver" if is_driver else "user"
+        deleted_ref = (
+            f"{deleted_snapshot['full_name']} ({deleted_snapshot['email']})"
+            if deleted_snapshot["full_name"]
+            else deleted_snapshot["email"]
+        )
+        await record_audit_log(
             db,
-            user,
-            detail="The last active administrator cannot be deleted.",
+            actor=actor,
+            module="Drivers" if is_driver else "Users",
+            action="DELETE",
+            entity_type="driver" if is_driver else "user",
+            entity_id=driver_id or user.id,
+            description=f"Deleted {subject_label} {deleted_ref}.",
+            old_values=deleted_snapshot,
+            new_values={"deleted": True},
+            ip_address=ip_address,
+            request_id=request_id,
         )
 
-    is_driver = user.role == UserRole.DRIVER
-    driver_id = (
-        await db.scalar(select(Driver.id).where(Driver.user_id == user.id))
-        if is_driver
-        else None
-    )
-
-    deleted_snapshot = {
-        "full_name": user.full_name,
-        "email": user.email,
-        "role": user.role.value,
-        "is_active": user.is_active,
-    }
-
-    await db.execute(
-        delete(User).where(User.id == user.id)
-    )
-
-    subject_label = "driver" if is_driver else "user"
-    deleted_ref = (
-        f"{deleted_snapshot['full_name']} ({deleted_snapshot['email']})"
-        if deleted_snapshot["full_name"]
-        else deleted_snapshot["email"]
-    )
-    await record_audit_log(
-        db,
-        actor=actor,
-        module="Drivers" if is_driver else "Users",
-        action="DELETE",
-        entity_type="driver" if is_driver else "user",
-        entity_id=driver_id or user.id,
-        description=f"Deleted {subject_label} {deleted_ref}.",
-        old_values=deleted_snapshot,
-        new_values={"deleted": True},
-        ip_address=ip_address,
-        request_id=request_id,
-    )
-
-    await db.commit()
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except DBAPIError as exc:
+        await db.rollback()
+        if is_concurrency_conflict_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User deletion conflicted with a concurrent operation.",
+            ) from exc
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
     return {
         "message": "User deleted successfully."

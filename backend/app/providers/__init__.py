@@ -27,6 +27,12 @@ from app.providers.geocoding_provider import (
     ReverseGeocodeResult,
     build_geocoding_service,
 )
+from app.providers.notification_provider import (
+    FakeNotificationProvider,
+    NotificationDeliveryOutcome,
+    NotificationProvider,
+    get_notification_provider,
+)
 
 __all__ = [
     "DistanceProvider",
@@ -54,4 +60,8 @@ __all__ = [
     "HttpGeocodingProvider",
     "ReverseGeocodeResult",
     "build_geocoding_service",
+    "FakeNotificationProvider",
+    "NotificationDeliveryOutcome",
+    "NotificationProvider",
+    "get_notification_provider",
 ]

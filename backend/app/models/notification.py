@@ -37,6 +37,18 @@ class Notification(TimestampMixin, Base):
             "created_at",
         ),
         Index("ix_notifications_order_id", "order_id"),
+        Index(
+            "uq_notifications_event_key",
+            "event_key",
+            unique=True,
+            postgresql_where=text("event_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_notifications_pending_retry",
+            "next_retry_at",
+            "created_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
     )
 
     order_id: Mapped[uuid.UUID] = mapped_column(
@@ -64,6 +76,11 @@ class Notification(TimestampMixin, Base):
         nullable=False,
     )
 
+    event_key: Mapped[str | None] = mapped_column(
+        String(160),
+        nullable=True,
+    )
+
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
@@ -83,6 +100,11 @@ class Notification(TimestampMixin, Base):
     )
 
     sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    next_retry_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

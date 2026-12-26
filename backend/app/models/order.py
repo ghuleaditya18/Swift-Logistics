@@ -62,6 +62,37 @@ class Order(TimestampMixin, Base):
         Index("ix_orders_created_at", "created_at"),
         Index("ix_orders_category", "category"),
         Index("ix_orders_archived_at", "archived_at"),
+        Index(
+            "uq_orders_active_driver",
+            "driver_id",
+            unique=True,
+            postgresql_where=text(
+                "driver_id IS NOT NULL "
+                "AND status IN ('assigned', 'in_transit')"
+            ),
+        ),
+        Index(
+            "ix_orders_pending_created_at",
+            "created_at",
+            postgresql_where=text(
+                "status = 'pending' AND archived_at IS NULL"
+            ),
+        ),
+        Index(
+            "ix_orders_in_transit_picked_up_at",
+            "picked_up_at",
+            postgresql_where=text(
+                "status = 'in_transit' AND archived_at IS NULL"
+            ),
+        ),
+        Index(
+            "ix_orders_failed_retry_failed_at",
+            "failed_at",
+            "retry_count",
+            postgresql_where=text(
+                "status = 'failed' AND archived_at IS NULL"
+            ),
+        ),
     )
 
     number: Mapped[str] = mapped_column(
@@ -209,6 +240,11 @@ class Order(TimestampMixin, Base):
     )
 
     delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    failed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

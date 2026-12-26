@@ -17,6 +17,7 @@ import Login from "./pages/auth/Login";
 import Dashboard from "./pages/dashboard/Dashboard";
 import Users from "./pages/users/Users";
 import Drivers from "./pages/drivers/Drivers";
+import Notifications from "./pages/notifications/Notifications";
 import Orders from "./pages/orders/Orders";
 import OrderDetails from "./pages/orders/OrderDetails";
 import NewOrder from "./pages/orders/NewOrder";
@@ -227,8 +228,8 @@ function App() {
             <Route
               path="/notifications"
               element={
-                <ProtectedRoute allowedRoles={["admin"]}>
-                  <ModulePlaceholder />
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
+                  <Notifications />
                 </ProtectedRoute>
               }
             />

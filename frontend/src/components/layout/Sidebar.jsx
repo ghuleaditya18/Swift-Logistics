@@ -77,6 +77,7 @@ const navigationByRole = {
       title: "Management",
       items: [
         { label: "Invoices", path: "/invoices", icon: Receipt },
+        { label: "Notifications", path: "/notifications", icon: Bell },
         { label: "Reports", path: "/reports", icon: BarChart3 },
       ],
     },

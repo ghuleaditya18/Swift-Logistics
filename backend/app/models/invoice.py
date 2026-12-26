@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +35,13 @@ class Invoice(TimestampMixin, Base):
         ),
         Index("ix_invoices_paid_at", "paid_at"),
         Index("ix_invoices_created_at", "created_at"),
+        Index(
+            "ix_invoices_unpaid_reminder",
+            "created_at",
+            "last_reminded_at",
+            "reminder_count",
+            postgresql_where=text("paid_at IS NULL"),
+        ),
     )
 
     number: Mapped[str] = mapped_column(

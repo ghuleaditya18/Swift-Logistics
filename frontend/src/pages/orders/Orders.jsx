@@ -367,11 +367,17 @@ function Orders() {
   const handleTransitionSuccess = (updatedOrder) => {
     setTransitionDialog({ open: false, order: null, action: null });
     setSelectedIds([]);
+    const driverLabel =
+      updatedOrder?.driver_full_name || updatedOrder?.driver_email;
+    const assignNote =
+      updatedOrder?.status === "assigned" && driverLabel
+        ? ` · Assigned to ${driverLabel}`
+        : "";
     const invoiceNote = updatedOrder?.invoice_number
       ? ` · Invoice ${updatedOrder.invoice_number} generated`
       : "";
     showToast({
-      message: `Order ${updatedOrder.number} updated to ${getStatusLabel(updatedOrder.status)}${invoiceNote}.`,
+      message: `Order ${updatedOrder.number} updated to ${getStatusLabel(updatedOrder.status)}${assignNote}${invoiceNote}.`,
       durationMs: 4000,
     });
     setReloadKey((k) => k + 1);

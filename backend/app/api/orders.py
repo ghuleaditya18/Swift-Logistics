@@ -42,6 +42,7 @@ from app.schemas.orders import (
     DriverOptionsResponse,
     LocationConfigResponse,
     OrderArchiveRequest,
+    OrderAssignRequest,
     OrderBulkArchiveRequest,
     OrderBulkArchiveResponse,
     OrderCreate,
@@ -56,7 +57,7 @@ from app.schemas.orders import (
     OrderUpdate,
     ReverseGeocodeResponse,
 )
-from app.services import order_import_service, orders_service
+from app.services import assignment_service, order_import_service, orders_service
 from app.services.audit_service import extract_request_metadata
 
 
@@ -398,6 +399,28 @@ async def _parse_status_update_request(
         raise RequestValidationError(exc.errors()) from exc
 
     return payload, proof_bytes, proof_filename, proof_content_type
+
+
+@router.post(
+    "/{order_id}/assign",
+    response_model=OrderStatusTransitionResponse,
+)
+async def assign_order_driver(
+    order_id: UUID,
+    payload: OrderAssignRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(staff_required),
+):
+    ip_address, request_id = extract_request_metadata(request)
+    return await assignment_service.assign_driver(
+        db=db,
+        order_id=order_id,
+        payload=payload,
+        actor=current_user,
+        ip_address=ip_address,
+        request_id=request_id,
+    )
 
 
 @router.post(

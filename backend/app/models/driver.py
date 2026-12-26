@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Enum as SQLEnum,
     ForeignKey,
+    Index,
     Numeric,
     String,
     text,
@@ -38,6 +39,18 @@ class Driver(TimestampMixin, Base):
             (last_lat IS NOT NULL AND last_lng IS NOT NULL)
             """,
             name="ck_drivers_location_pair",
+        ),
+        Index(
+            "ix_drivers_status_verified_last_seen",
+            "status",
+            "is_verified",
+            "last_seen_at",
+        ),
+        Index(
+            "ix_drivers_status_verified_idle_since",
+            "status",
+            "is_verified",
+            "idle_since",
         ),
     )
 
@@ -96,6 +109,11 @@ class Driver(TimestampMixin, Base):
     )
 
     last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    idle_since: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

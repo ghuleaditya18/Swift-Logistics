@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from fastapi import HTTPException, status
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -370,3 +371,18 @@ async def update_email(
         raise
 
     return user
+
+
+async def revoke_user_refresh_tokens(
+    db: AsyncSession,
+    user_id: UUID,
+) -> None:
+    """Revoke all active refresh tokens for a user within the active transaction."""
+    await db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == user_id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=func.now())
+    )

@@ -54,6 +54,37 @@ services:
       timeout: 5s
       retries: 5
 
+  worker:
+    build:
+      context: ./backend
+
+    container_name: swift-logistics-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    stop_grace_period: 15s
+
+    env_file:
+      - .env
+
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, time; p='/tmp/swift_worker_heartbeat'; assert os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 60"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   frontend:
     build:
       context: ./frontend

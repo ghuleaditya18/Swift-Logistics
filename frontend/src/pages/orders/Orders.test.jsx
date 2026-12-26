@@ -792,4 +792,101 @@ describe("Orders Listing (OR-3) & Status Management (OR-5)", () => {
 
     vi.useRealTimers();
   });
+
+  it("supports manual assignment, automatic assignment, 409 conflicts, duplicate submit guard, and list refresh", async () => {
+    let resolveAssign;
+    const pendingPromise = new Promise((resolve) => {
+      resolveAssign = resolve;
+    });
+    const assignSpy = vi
+      .spyOn(ordersApi, "assignOrder")
+      .mockImplementationOnce(() => pendingPromise)
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            error: {
+              message: "No eligible available driver found for automatic assignment.",
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        ...SAMPLE_ORDERS[0],
+        status: "assigned",
+        driver_id: "drv-1",
+        driver_full_name: "Amit Patil",
+        driver_email: "driver001@swiftlogistics.com",
+        assignment_mode: "automatic",
+        selection_strategy: "nearest_recent_location",
+      });
+
+    renderOrders("dispatcher");
+    await screen.findAllByText("ORD-20261222-0001");
+
+    // 1. Open Assign Driver -> Manual selection + duplicate submission guard
+    fireEvent.click(screen.getAllByRole("button", { name: "Assign Driver" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    const radioCards = await within(dialog).findAllByRole("radio");
+    expect(radioCards[0]).toBeEnabled();
+    expect(radioCards[1]).toBeDisabled();
+
+    fireEvent.click(radioCards[0]);
+    const submitManualBtn = within(dialog).getByRole("button", {
+      name: "Assign Driver",
+    });
+    fireEvent.click(submitManualBtn);
+    // Repeated click while in-flight must not trigger a second API call
+    fireEvent.click(submitManualBtn);
+    expect(assignSpy).toHaveBeenCalledTimes(1);
+    expect(assignSpy).toHaveBeenCalledWith("ord-pending", {
+      mode: "manual",
+      driver_id: "drv-1",
+      expected_version: 1,
+    });
+
+    await act(async () => {
+      resolveAssign({
+        ...SAMPLE_ORDERS[0],
+        status: "assigned",
+        driver_id: "drv-1",
+        driver_full_name: "Amit Patil",
+        driver_email: "driver001@swiftlogistics.com",
+      });
+    });
+
+    expect(
+      await screen.findByText(/ORD-20261222-0001 updated to Assigned · Assigned to Amit Patil/i),
+    ).toBeInTheDocument();
+
+    // 2. Auto Assign mode -> HTTP 409 conflict display, then successful auto-assign & refresh
+    fireEvent.click(screen.getAllByRole("button", { name: "Assign Driver" })[0]);
+    const autoDialog = await screen.findByRole("dialog");
+    await within(autoDialog).findAllByRole("radio");
+
+    fireEvent.click(within(autoDialog).getByRole("tab", { name: /Auto Assign/i }));
+    expect(
+      within(autoDialog).getByText(/1 eligible driver currently ready\./i),
+    ).toBeInTheDocument();
+
+    const autoSubmitBtn = within(autoDialog).getByRole("button", {
+      name: /Auto-Assign Driver/i,
+    });
+    fireEvent.click(autoSubmitBtn);
+
+    expect(
+      await within(autoDialog).findByText(
+        /No eligible available driver found for automatic assignment\./i,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(autoSubmitBtn);
+    await waitFor(() => {
+      expect(assignSpy).toHaveBeenNthCalledWith(3, "ord-pending", {
+        mode: "automatic",
+        expected_version: 1,
+      });
+      expect(ordersApi.getOrders).toHaveBeenCalledTimes(3);
+    });
+  });
 });

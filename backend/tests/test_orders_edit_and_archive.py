@@ -309,9 +309,7 @@ async def test_edit_pending_order_recalculates_pricing_and_blocks_non_pending(
         non_pending = await create_order(
             status=st,
             driver_id=(
-                driver_id
-                if st in (OrderStatus.ASSIGNED, OrderStatus.IN_TRANSIT)
-                else None
+                driver_id if st == OrderStatus.ASSIGNED else None
             ),
         )
         blocked = await client.patch(

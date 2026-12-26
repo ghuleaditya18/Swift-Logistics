@@ -743,11 +743,17 @@ function OrderDetails() {
         onClose={() => setStatusDialog({ open: false, action: null })}
         onSuccess={(updated) => {
           setStatusDialog({ open: false, action: null });
+          const driverLabel =
+            updated?.driver_full_name || updated?.driver_email;
+          const assignNote =
+            updated?.status === "assigned" && driverLabel
+              ? ` · Assigned to ${driverLabel}`
+              : "";
           const invNote = updated?.invoice_number
             ? ` · Invoice ${updated.invoice_number} generated`
             : "";
           showToast(
-            `Order ${updated.number} updated to ${getStatusLabel(updated.status)}${invNote}.`,
+            `Order ${updated.number} updated to ${getStatusLabel(updated.status)}${assignNote}${invNote}.`,
           );
           triggerRefresh();
         }}

@@ -18,6 +18,7 @@ class DriverResponse(BaseModel):
     licence_no: str
     status: DriverStatus
     is_verified: bool
+    idle_since: datetime | None = None
     has_active_order: bool = False
     created_at: datetime
     updated_at: datetime

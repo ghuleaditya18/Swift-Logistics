@@ -20,6 +20,11 @@ export const updateOrderStatus = async (orderId, payload) => {
   return response.data;
 };
 
+export const assignOrder = async (orderId, payload) => {
+  const response = await api.post(`/orders/${orderId}/assign`, payload);
+  return response.data;
+};
+
 export const getOrderEvents = async (orderId) => {
   const response = await api.get(`/orders/${orderId}/events`);
   return response.data;
