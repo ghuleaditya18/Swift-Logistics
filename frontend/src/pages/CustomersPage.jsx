@@ -3,6 +3,7 @@ import {
   ArrowUpNarrowWide,
   ChevronLeft,
   ChevronRight,
+  Download,
   GitMerge,
   RotateCcw,
   Search,
@@ -22,7 +23,7 @@ import {
 } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
 import { useDebounce } from '../hooks/useDebounce'
-import { listCustomers } from '../services/customerService'
+import { exportCustomersCsv, listCustomers } from '../services/customerService'
 import { extractApiError, formatDateTime } from '../utils/formatters'
 import { ROLES } from '../utils/permissions'
 
@@ -102,7 +103,31 @@ export function CustomersPage() {
   const [sortOrder, setSortOrder] = useState('desc')
 
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [errorMessage, setErrorMessage] = useState(null)
+
+  const handleExportCsv = async () => {
+    setExporting(true)
+    setErrorMessage(null)
+    try {
+      await exportCustomersCsv({
+        q: debouncedSearch,
+        status: statusFilter,
+        priority: priorityFilter,
+        tag: debouncedTag,
+        owner: debouncedOwner,
+        contactedBefore,
+        sortBy,
+        sortOrder,
+      })
+    } catch (error) {
+      setErrorMessage(
+        extractApiError(error, 'Failed to export customers CSV.')
+      )
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const applyResult = (data) => {
     setCustomers(data.items || [])
@@ -324,6 +349,16 @@ export function CustomersPage() {
         <div className="flex flex-wrap items-center gap-2">
           {canImport && (
             <>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleExportCsv}
+                loading={exporting}
+                disabled={exporting}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Export CSV</span>
+              </Button>
               <Link to="/customers/duplicates">
                 <Button type="button" variant="secondary">
                   <GitMerge className="h-4 w-4" aria-hidden="true" />

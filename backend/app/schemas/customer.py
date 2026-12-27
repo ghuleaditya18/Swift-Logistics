@@ -288,3 +288,13 @@ class CustomerMergeResponse(BaseModel):
     source_customer_id: UUID
     target_customer: CustomerResponse
     reassigned_counts: dict[str, int]
+
+
+class CustomerEraseRequest(BaseModel):
+    version: int | None = Field(default=None, ge=1)
+
+
+class CustomerEraseResponse(BaseModel):
+    customer: CustomerResponse
+    erased_counts: dict[str, int]
+    already_erased: bool = False

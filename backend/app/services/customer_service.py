@@ -1,3 +1,5 @@
+import csv
+import io
 import math
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -28,6 +30,8 @@ from app.schemas.customer import (
     CustomerAddressResponse,
     CustomerComplaintResponse,
     CustomerCreateRequest,
+    CustomerEraseRequest,
+    CustomerEraseResponse,
     CustomerFollowUpResponse,
     CustomerListItemResponse,
     CustomerListResponse,
@@ -86,21 +90,7 @@ def _normalize_date_upper_bound(value: date | datetime) -> datetime:
     return datetime.combine(value, time.max, tzinfo=timezone.utc)
 
 
-async def list_customers(
-    db: AsyncSession,
-    *,
-    q: str | None = None,
-    status: CustomerStatus | None = None,
-    priority: CustomerPriority | None = None,
-    tag: str | None = None,
-    owner: str | None = None,
-    contacted_before: date | datetime | None = None,
-    sort_by: str = "created_at",
-    sort_order: str = "desc",
-    page: int = 1,
-    page_size: int = 20,
-) -> CustomerListResponse:
-    """List customers with pagination, global search, filters, and safe sorting."""
+def _validate_sort(sort_by: str, sort_order: str):
     sort_column = ALLOWED_SORT_FIELDS.get(sort_by)
     if sort_column is None:
         allowed = ", ".join(sorted(ALLOWED_SORT_FIELDS.keys()))
@@ -115,7 +105,18 @@ async def list_customers(
             status_code=422,
             detail="Invalid sort_order. Allowed: asc, desc",
         )
+    return sort_column, normalized_order
 
+
+def _build_customer_list_filters(
+    *,
+    q: str | None = None,
+    status: CustomerStatus | None = None,
+    priority: CustomerPriority | None = None,
+    tag: str | None = None,
+    owner: str | None = None,
+    contacted_before: date | datetime | None = None,
+):
     filters = []
     needs_owner_join = False
 
@@ -168,6 +169,45 @@ async def list_customers(
         filters.append(Customer.last_contact_at <= bound)
 
     where_clause = and_(*filters) if filters else None
+    return where_clause, needs_owner_join
+
+
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value: object) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if text and text.startswith(_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
+
+
+async def list_customers(
+    db: AsyncSession,
+    *,
+    q: str | None = None,
+    status: CustomerStatus | None = None,
+    priority: CustomerPriority | None = None,
+    tag: str | None = None,
+    owner: str | None = None,
+    contacted_before: date | datetime | None = None,
+    sort_by: str = "created_at",
+    sort_order: str = "desc",
+    page: int = 1,
+    page_size: int = 20,
+) -> CustomerListResponse:
+    """List customers with pagination, global search, filters, and safe sorting."""
+    sort_column, normalized_order = _validate_sort(sort_by, sort_order)
+    where_clause, needs_owner_join = _build_customer_list_filters(
+        q=q,
+        status=status,
+        priority=priority,
+        tag=tag,
+        owner=owner,
+        contacted_before=contacted_before,
+    )
 
     count_stmt = select(func.count()).select_from(Customer)
     if needs_owner_join:
@@ -775,12 +815,23 @@ async def get_customer_profile(
         )
     ).all()
 
-    # SampleOrder links via customer_phone (existing schema design)
+    # SampleOrder links via customer_id (with fallback for unlinked non-erased rows)
+    if customer.phone != ERASED_LITERAL:
+        order_filter = or_(
+            SampleOrder.customer_id == customer.id,
+            and_(
+                SampleOrder.customer_id.is_(None),
+                SampleOrder.customer_phone == customer.phone,
+            ),
+        )
+    else:
+        order_filter = SampleOrder.customer_id == customer.id
+
     sample_orders = (
         (
             await db.execute(
                 select(SampleOrder)
-                .where(SampleOrder.customer_phone == customer.phone)
+                .where(order_filter)
                 .order_by(SampleOrder.date.desc(), SampleOrder.created_at.desc())
             )
         )
@@ -875,8 +926,10 @@ async def find_duplicate_customers(
         select(func.lower(Customer.email).label("match_key"))
         .where(
             Customer.merged_into_id.is_(None),
+            Customer.phone != "erased",
             Customer.email.is_not(None),
             Customer.email != "",
+            func.lower(Customer.email) != "erased",
         )
         .group_by(func.lower(Customer.email))
         .having(func.count() > 1)
@@ -885,7 +938,11 @@ async def find_duplicate_customers(
 
     dup_names = (
         select(func.lower(func.trim(Customer.name)).label("match_key"))
-        .where(Customer.merged_into_id.is_(None))
+        .where(
+            Customer.merged_into_id.is_(None),
+            Customer.phone != "erased",
+            func.lower(func.trim(Customer.name)) != "erased",
+        )
         .group_by(func.lower(func.trim(Customer.name)))
         .having(func.count() > 1)
         .cte("dup_names")
@@ -910,6 +967,8 @@ async def find_duplicate_customers(
         .where(
             e1.merged_into_id.is_(None),
             e2.merged_into_id.is_(None),
+            e1.phone != "erased",
+            e2.phone != "erased",
         )
     )
 
@@ -932,6 +991,8 @@ async def find_duplicate_customers(
         .where(
             n1.merged_into_id.is_(None),
             n2.merged_into_id.is_(None),
+            n1.phone != "erased",
+            n2.phone != "erased",
         )
     )
 
@@ -1161,16 +1222,20 @@ async def merge_customers(
         )
         counts["merged_children"] = int(prev_res.rowcount or 0)
 
-        # 9. Sample orders (linked via customer_phone, no FK)
-        if source.phone != target.phone:
-            ord_res = await db.execute(
-                update(SampleOrder)
-                .where(SampleOrder.customer_phone == source.phone)
-                .values(customer_phone=target.phone)
-            )
-            counts["sample_orders"] = int(ord_res.rowcount or 0)
-        else:
-            counts["sample_orders"] = 0
+        # 9. Sample orders (reassign customer_id and keep customer_phone in sync)
+        order_match = or_(
+            SampleOrder.customer_id == source.id,
+            and_(
+                SampleOrder.customer_id.is_(None),
+                SampleOrder.customer_phone == source.phone,
+            ),
+        )
+        ord_res = await db.execute(
+            update(SampleOrder)
+            .where(order_match)
+            .values(customer_id=target.id, customer_phone=target.phone)
+        )
+        counts["sample_orders"] = int(ord_res.rowcount or 0)
 
         # 10. Backfill blank target fields and keep latest contact timestamp
         if not target.email and source.email:
@@ -1226,4 +1291,272 @@ async def merge_customers(
         source_customer_id=source_id,
         target_customer=CustomerResponse.model_validate(target),
         reassigned_counts=counts,
+    )
+
+
+ERASED_LITERAL = "erased"
+
+EXPORT_CSV_HEADERS = [
+    "id",
+    "name",
+    "phone",
+    "email",
+    "company",
+    "source",
+    "status",
+    "priority",
+    "owner_email",
+    "tags",
+    "last_contact_at",
+    "created_at",
+]
+
+
+async def export_customers_csv(
+    db: AsyncSession,
+    *,
+    current_user: User,
+    q: str | None = None,
+    status: CustomerStatus | None = None,
+    priority: CustomerPriority | None = None,
+    tag: str | None = None,
+    owner: str | None = None,
+    contacted_before: date | datetime | None = None,
+    sort_by: str = "created_at",
+    sort_order: str = "desc",
+) -> tuple[str, int]:
+    """Export filtered customers as a formula-safe CSV and record an audit log."""
+    sort_column, normalized_order = _validate_sort(sort_by, sort_order)
+    where_clause, _ = _build_customer_list_filters(
+        q=q,
+        status=status,
+        priority=priority,
+        tag=tag,
+        owner=owner,
+        contacted_before=contacted_before,
+    )
+
+    primary_order = (
+        sort_column.asc().nulls_last()
+        if normalized_order == "asc"
+        else sort_column.desc().nulls_last()
+    )
+
+    rows_stmt = (
+        select(Customer, User.email)
+        .outerjoin(User, Customer.owner_id == User.id)
+        .order_by(primary_order, Customer.id.desc())
+    )
+    if where_clause is not None:
+        rows_stmt = rows_stmt.where(where_clause)
+
+    rows = (await db.execute(rows_stmt)).all()
+
+    customer_ids = [customer.id for customer, _ in rows]
+    tags_by_customer: dict[UUID, list[str]] = {}
+    if customer_ids:
+        tag_rows = (
+            await db.execute(
+                select(CustomerTag.customer_id, Tag.name)
+                .join(Tag, Tag.id == CustomerTag.tag_id)
+                .where(CustomerTag.customer_id.in_(customer_ids))
+                .order_by(Tag.name.asc())
+            )
+        ).all()
+        for customer_id, tag_name in tag_rows:
+            tags_by_customer.setdefault(customer_id, []).append(tag_name)
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(EXPORT_CSV_HEADERS)
+
+    for customer, owner_email in rows:
+        tag_list = ", ".join(tags_by_customer.get(customer.id, []))
+        writer.writerow(
+            [
+                _csv_safe_cell(customer.id),
+                _csv_safe_cell(customer.name),
+                _csv_safe_cell(customer.phone),
+                _csv_safe_cell(customer.email),
+                _csv_safe_cell(customer.company),
+                _csv_safe_cell(customer.source.value if customer.source else ""),
+                _csv_safe_cell(customer.status.value if customer.status else ""),
+                _csv_safe_cell(customer.priority.value if customer.priority else ""),
+                _csv_safe_cell(owner_email),
+                _csv_safe_cell(tag_list),
+                _csv_safe_cell(
+                    customer.last_contact_at.isoformat()
+                    if customer.last_contact_at
+                    else ""
+                ),
+                _csv_safe_cell(
+                    customer.created_at.isoformat() if customer.created_at else ""
+                ),
+            ]
+        )
+
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        action="customer.exported",
+        entity_type="customer",
+        entity_id=None,
+        old_values=None,
+        new_values={
+            "row_count": len(rows),
+            "filters": {
+                "q": q.strip() if q and q.strip() else None,
+                "status": status.value if status else None,
+                "priority": priority.value if priority else None,
+                "tag": tag.strip() if tag and tag.strip() else None,
+                "owner": owner.strip() if owner and owner.strip() else None,
+                "contacted_before": (
+                    contacted_before.isoformat() if contacted_before else None
+                ),
+                "sort_by": sort_by,
+                "sort_order": normalized_order,
+            },
+        },
+    )
+    await db.commit()
+
+    return buffer.getvalue(), len(rows)
+
+
+async def erase_customer(
+    db: AsyncSession,
+    customer_id: UUID,
+    payload: CustomerEraseRequest,
+    current_user: User,
+) -> CustomerEraseResponse:
+    """Anonymize personal data for a customer without hard-deleting history."""
+    stmt = (
+        select(Customer)
+        .where(Customer.id == customer_id)
+        .with_for_update()
+    )
+    customer = (await db.execute(stmt)).scalar_one_or_none()
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if payload.version is not None and customer.version != payload.version:
+        raise HTTPException(status_code=409, detail=CONCURRENCY_CONFLICT_DETAIL)
+
+    already_erased = (
+        customer.name == ERASED_LITERAL
+        and customer.phone == ERASED_LITERAL
+        and customer.email == ERASED_LITERAL
+        and customer.company == ERASED_LITERAL
+        and customer.status == CustomerStatus.INACTIVE
+    )
+    if already_erased:
+        return CustomerEraseResponse(
+            customer=CustomerResponse.model_validate(customer),
+            erased_counts={
+                "addresses": 0,
+                "leads": 0,
+                "messages": 0,
+                "sample_orders": 0,
+            },
+            already_erased=True,
+        )
+
+    original_phone = customer.phone
+
+    try:
+        customer.name = ERASED_LITERAL
+        customer.phone = ERASED_LITERAL
+        customer.email = ERASED_LITERAL
+        customer.company = ERASED_LITERAL
+        customer.status = CustomerStatus.INACTIVE
+        customer.opted_out = True
+
+        addr_result = await db.execute(
+            update(Address)
+            .where(Address.customer_id == customer.id)
+            .values(
+                address_line_1=ERASED_LITERAL,
+                address_line_2=ERASED_LITERAL,
+                city=ERASED_LITERAL,
+                state=ERASED_LITERAL,
+                postal_code=ERASED_LITERAL,
+            )
+        )
+
+        lead_result = await db.execute(
+            update(Lead)
+            .where(Lead.customer_id == customer.id)
+            .values(
+                name=ERASED_LITERAL,
+                phone=ERASED_LITERAL,
+                email=ERASED_LITERAL,
+            )
+        )
+
+        msg_result = await db.execute(
+            update(Message)
+            .where(Message.customer_id == customer.id)
+            .values(recipient=ERASED_LITERAL)
+        )
+
+        order_match = (
+            or_(
+                SampleOrder.customer_id == customer.id,
+                and_(
+                    SampleOrder.customer_id.is_(None),
+                    SampleOrder.customer_phone == original_phone,
+                ),
+            )
+            if original_phone and original_phone != ERASED_LITERAL
+            else SampleOrder.customer_id == customer.id
+        )
+        order_result = await db.execute(
+            update(SampleOrder)
+            .where(order_match)
+            .values(customer_id=customer.id, customer_phone=ERASED_LITERAL)
+        )
+        order_count = int(order_result.rowcount or 0)
+
+        erased_counts = {
+            "addresses": int(addr_result.rowcount or 0),
+            "leads": int(lead_result.rowcount or 0),
+            "messages": int(msg_result.rowcount or 0),
+            "sample_orders": order_count,
+        }
+
+        await record_audit_log(
+            db,
+            user_id=current_user.id,
+            action="customer.erased",
+            entity_type="customer",
+            entity_id=customer.id,
+            old_values={
+                "erased_fields": ["name", "phone", "email", "company"],
+                "pii_redacted": True,
+            },
+            new_values={
+                "name": ERASED_LITERAL,
+                "phone": ERASED_LITERAL,
+                "email": ERASED_LITERAL,
+                "company": ERASED_LITERAL,
+                "status": CustomerStatus.INACTIVE.value,
+                "erased_counts": erased_counts,
+            },
+        )
+
+        await db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409, detail=CONCURRENCY_CONFLICT_DETAIL
+        ) from exc
+    except Exception:
+        await db.rollback()
+        raise
+
+    await db.refresh(customer)
+    return CustomerEraseResponse(
+        customer=CustomerResponse.model_validate(customer),
+        erased_counts=erased_counts,
+        already_erased=False,
     )

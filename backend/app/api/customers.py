@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import require_roles
@@ -15,6 +15,8 @@ from app.schemas.customer import (
     ActivityNoteUpdateRequest,
     ActivityResponse,
     CustomerCreateRequest,
+    CustomerEraseRequest,
+    CustomerEraseResponse,
     CustomerListResponse,
     CustomerMergeRequest,
     CustomerMergeResponse,
@@ -26,6 +28,8 @@ from app.schemas.customer import (
 from app.services.customer_service import (
     create_customer,
     create_customer_activity,
+    erase_customer,
+    export_customers_csv,
     find_duplicate_customers,
     get_customer_by_id,
     get_customer_profile,
@@ -71,6 +75,41 @@ async def get_customers(
         sort_order=sort_order,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.get("/export")
+async def export_customers(
+    q: str | None = Query(default=None, max_length=255),
+    status_filter: CustomerStatus | None = Query(default=None, alias="status"),
+    priority: CustomerPriority | None = Query(default=None),
+    tag: str | None = Query(default=None, max_length=100),
+    owner: str | None = Query(default=None, max_length=255),
+    contacted_before: date | datetime | None = Query(default=None),
+    sort_by: str = Query(default="created_at"),
+    sort_order: str = Query(default="desc"),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER)),
+    db: AsyncSession = Depends(get_db),
+):
+    csv_content, row_count = await export_customers_csv(
+        db,
+        current_user=current_user,
+        q=q,
+        status=status_filter,
+        priority=priority,
+        tag=tag,
+        owner=owner,
+        contacted_before=contacted_before,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
+    return Response(
+        content=csv_content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="customers_export.csv"',
+            "X-Export-Row-Count": str(row_count),
+        },
     )
 
 
@@ -180,6 +219,16 @@ async def create_new_customer(
     db: AsyncSession = Depends(get_db),
 ):
     return await create_customer(db, payload, current_user)
+
+
+@router.post("/{customer_id}/erase", response_model=CustomerEraseResponse)
+async def erase_customer_pii(
+    customer_id: UUID,
+    payload: CustomerEraseRequest,
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await erase_customer(db, customer_id, payload, current_user)
 
 
 @router.patch("/{customer_id}", response_model=CustomerResponse)

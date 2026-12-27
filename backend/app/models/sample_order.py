@@ -1,7 +1,8 @@
+import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Date, Numeric, String
+from sqlalchemy import Date, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -10,6 +11,10 @@ from app.models.base import BaseMixin
 
 class SampleOrder(BaseMixin, Base):
     __tablename__ = "sample_orders"
+
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("customers.id"), index=True
+    )
 
     customer_phone: Mapped[str] = mapped_column(String(16), index=True)
 

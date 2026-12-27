@@ -159,3 +159,54 @@ export async function mergeCustomers(payload) {
   const response = await apiClient.post('/api/customers/merge', payload)
   return response.data
 }
+
+export async function exportCustomersCsv(params = {}) {
+  const queryParams = {}
+
+  if (params.q && params.q.trim()) {
+    queryParams.q = params.q.trim()
+  }
+  if (params.status && params.status !== 'all') {
+    queryParams.status = params.status
+  }
+  if (params.priority && params.priority !== 'all') {
+    queryParams.priority = params.priority
+  }
+  if (params.tag && params.tag.trim()) {
+    queryParams.tag = params.tag.trim()
+  }
+  if (params.owner && params.owner.trim()) {
+    queryParams.owner = params.owner.trim()
+  }
+  if (params.contactedBefore) {
+    queryParams.contacted_before = params.contactedBefore
+  }
+  if (params.sortBy) {
+    queryParams.sort_by = params.sortBy
+  }
+  if (params.sortOrder) {
+    queryParams.sort_order = params.sortOrder
+  }
+
+  const response = await apiClient.get('/api/customers/export', {
+    params: queryParams,
+    responseType: 'blob',
+  })
+
+  const url = window.URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.setAttribute('download', 'customers_export.csv')
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.URL.revokeObjectURL(url)
+}
+
+export async function eraseCustomer(customerId, payload = {}) {
+  const response = await apiClient.post(
+    `/api/customers/${customerId}/erase`,
+    payload
+  )
+  return response.data
+}

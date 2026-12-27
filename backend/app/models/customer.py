@@ -50,7 +50,7 @@ class Customer(BaseMixin, Base):
             name="ck_customer_name_length",
         ),
         CheckConstraint(
-            "phone ~ '^[+][1-9][0-9]{1,14}$'",
+            "phone = 'erased' OR phone ~ '^[+][1-9][0-9]{1,14}$'",
             name="ck_customer_phone_format",
         ),
         CheckConstraint(

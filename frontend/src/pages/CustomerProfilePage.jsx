@@ -13,6 +13,7 @@ import {
   Plus,
   ShoppingBag,
   StickyNote,
+  Trash2,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -22,6 +23,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  ConfirmDialog,
   ErrorMessage,
   Input,
   LoadingIndicator,
@@ -32,11 +34,13 @@ import {
 import { useAuth } from '../hooks/useAuth'
 import {
   createCustomerActivity,
+  eraseCustomer,
   getCustomerProfile,
   listCustomerActivities,
   updateCustomerNote,
 } from '../services/customerService'
 import { extractApiError, formatDateTime } from '../utils/formatters'
+import { ROLES } from '../utils/permissions'
 
 const ACTIVITY_TYPE_OPTIONS = [
   { value: 'call', label: 'Call' },
@@ -89,6 +93,32 @@ function canEditNote(activity, currentUserId) {
 export function CustomerProfilePage() {
   const { customerId } = useParams()
   const { user: currentUser } = useAuth()
+  const canErase =
+    currentUser?.role === ROLES.ADMIN || currentUser?.role === ROLES.MANAGER
+
+  const [eraseOpen, setEraseOpen] = useState(false)
+  const [erasing, setErasing] = useState(false)
+  const [eraseError, setEraseError] = useState(null)
+
+  const handleConfirmErase = async () => {
+    if (!profile?.customer) return
+    setErasing(true)
+    setEraseError(null)
+    try {
+      await eraseCustomer(profile.customer.id, {
+        version: profile.customer.version,
+      })
+      setEraseOpen(false)
+      await reloadProfile()
+    } catch (error) {
+      setEraseError(
+        extractApiError(error, 'Failed to erase customer personal data.')
+      )
+      setEraseOpen(false)
+    } finally {
+      setErasing(false)
+    }
+  }
 
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -292,6 +322,24 @@ export function CustomerProfilePage() {
               {customer.company || 'Individual Customer'}
             </p>
           </div>
+          {canErase && customer.phone !== 'erased' && (
+            <div className="pt-2">
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  setEraseError(null)
+                  setEraseOpen(true)
+                }}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <span>Erase Personal Data</span>
+              </Button>
+            </div>
+          )}
+          {eraseError && (
+            <ErrorMessage title="Erase Failed" message={eraseError} />
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -851,6 +899,17 @@ export function CustomerProfilePage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        isOpen={eraseOpen}
+        onClose={() => setEraseOpen(false)}
+        onConfirm={handleConfirmErase}
+        title="Erase Personal Data"
+        message="This will replace the customer's personal fields (name, phone, email, company, addresses, linked leads, and message recipients) with 'erased' and set the customer status to inactive. Business totals and history will be preserved. This action cannot be undone."
+        confirmLabel="Erase Personal Data"
+        confirmVariant="danger"
+        loading={erasing}
+      />
     </div>
   )
 }

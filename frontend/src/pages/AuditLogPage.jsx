@@ -35,6 +35,8 @@ const ACTION_OPTIONS = [
   { value: 'user.deactivated', label: 'User Deactivated' },
   { value: 'user.unlocked', label: 'Account Unlocked' },
   { value: 'settings.updated', label: 'Settings Updated' },
+  { value: 'customer.exported', label: 'Customer Exported' },
+  { value: 'customer.erased', label: 'Customer Erased' },
 ]
 
 const ENTITY_OPTIONS = [
