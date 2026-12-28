@@ -655,6 +655,15 @@ async def test_migration_upgrade_downgrade_backfill_and_duplicate_guard(
 
     await asyncio.to_thread(_upgrade)
 
+    def _upgrade_head():
+        monkeypatch.setenv(
+            "DATABASE_URL",
+            test_url.render_as_string(hide_password=False),
+        )
+        command.upgrade(_make_alembic_config(test_url), "head")
+
+    await asyncio.to_thread(_upgrade_head)
+
     async with SessionLocal() as db:
         refreshed_failed = await db.scalar(
             select(Order).where(Order.id == failed_ord.id)

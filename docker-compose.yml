@@ -40,6 +40,9 @@ services:
     ports:
       - "8000:8000"
 
+    volumes:
+      - proof_uploads:/app/uploads
+
     depends_on:
       db:
         condition: service_healthy
@@ -104,3 +107,4 @@ services:
 
 volumes:
   postgres_data:
+  proof_uploads:

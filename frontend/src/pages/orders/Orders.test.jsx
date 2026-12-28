@@ -522,9 +522,14 @@ describe("Orders Listing (OR-3) & Status Management (OR-5)", () => {
       target: { value: "Rohan Receiver" },
     });
     const fileInput = deliverDialog.querySelector('input[type="file"]');
-    const proofFile = new File(["pngbytes"], "proof.png", { type: "image/png" });
+    const validPngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    const proofFile = new File([validPngBytes], "proof.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [proofFile] } });
 
+    await within(deliverDialog).findByText(/proof\.png/i);
     fireEvent.click(deliverDialog.querySelector('button[type="submit"]'));
 
     await waitFor(() => {

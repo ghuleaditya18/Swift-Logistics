@@ -28,13 +28,19 @@ function SummaryCard({
   tone = "blue",
   cardClass = "",
   iconClass = "",
+  className = "",
   loading = false,
+  compact = false,
 }) {
   const palette = TONE_CLASSES[tone] || TONE_CLASSES.blue;
 
   return (
     <article
-      className={`summary-card ${cardClass || palette.card}`}
+      className={`summary-card ${cardClass || palette.card} ${
+        compact
+          ? "summary-card--compact w-full flex-none gap-3.5! px-3.5! py-2.5! sm:w-fit"
+          : ""
+      } ${className}`}
     >
       <div className="summary-card__copy">
         <p className="summary-card__title">{title}</p>

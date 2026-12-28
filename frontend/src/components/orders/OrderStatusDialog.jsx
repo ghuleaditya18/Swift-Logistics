@@ -5,24 +5,19 @@ import {
   ShieldCheck,
   ShieldAlert,
   Sparkles,
-  Upload,
   UserCheck,
 } from "lucide-react";
 
 import Dialog from "../common/Dialog";
 import Button from "../common/Button";
-import { SelectInput, TextArea, TextInput } from "../common/FormField";
+import { TextArea } from "../common/FormField";
+import ProofOfDeliveryDialog from "./ProofOfDeliveryDialog";
 import {
   assignOrder,
   getOrderDrivers,
   updateOrderStatus,
 } from "../../api/orders";
 import { extractApiErrors, formatFieldLabel } from "../../utils/formatters";
-
-const PROOF_TYPE_OPTIONS = [
-  { value: "photo", label: "Photo Proof" },
-  { value: "signature", label: "Signature Proof" },
-];
 
 function getIneligibilityReason(drv) {
   if (drv.is_active === false) return "Inactive account";
@@ -45,9 +40,6 @@ function OrderStatusDialog({
   const [driverId, setDriverId] = useState("");
   const [driverSearch, setDriverSearch] = useState("");
   const [reason, setReason] = useState("");
-  const [receiverName, setReceiverName] = useState("");
-  const [proofType, setProofType] = useState("photo");
-  const [proofFile, setProofFile] = useState(null);
 
   const [drivers, setDrivers] = useState([]);
   const [loadingDrivers, setLoadingDrivers] = useState(
@@ -110,6 +102,20 @@ function OrderStatusDialog({
 
   if (!order || !action) return null;
 
+  if (action.requiresDeliveryProof) {
+    return (
+      <ProofOfDeliveryDialog
+        open={open}
+        order={order}
+        onClose={onClose}
+        onSubmitProof={(orderId, formData) =>
+          updateOrderStatus(orderId, formData)
+        }
+        onSuccess={(updated) => onSuccess?.(updated, action)}
+      />
+    );
+  }
+
   const validate = () => {
     const errors = {};
     if (action.requiresDriver && assignmentMode === "manual") {
@@ -122,19 +128,6 @@ function OrderStatusDialog({
     }
     if (action.requiresReason && !reason.trim()) {
       errors.reason = `${action.reasonLabel || "Reason"} is required.`;
-    }
-    if (action.requiresDeliveryProof) {
-      const trimmedReceiver = receiverName.trim();
-      if (trimmedReceiver.length < 2 || trimmedReceiver.length > 120) {
-        errors.receiver_name =
-          "Receiver name must be between 2 and 120 characters.";
-      }
-      if (!proofType) {
-        errors.proof_type = "Select photo or signature proof.";
-      }
-      if (!proofFile) {
-        errors.proof_file = "Upload a photo or signature image file.";
-      }
     }
     return errors;
   };
@@ -163,19 +156,6 @@ function OrderStatusDialog({
           ...(reason.trim() ? { reason: reason.trim() } : {}),
         };
         updated = await assignOrder(order.id, assignPayload);
-      } else if (action.requiresDeliveryProof) {
-        const formData = new FormData();
-        formData.append("status", action.targetStatus);
-        formData.append("receiver_name", receiverName.trim());
-        formData.append("proof_type", proofType);
-        formData.append("proof_file", proofFile);
-        if (reason.trim()) {
-          formData.append("reason", reason.trim());
-        }
-        if (order.version != null) {
-          formData.append("expected_version", String(order.version));
-        }
-        updated = await updateOrderStatus(order.id, formData);
       } else {
         const payload = {
           status: action.targetStatus,
@@ -489,93 +469,6 @@ function OrderStatusDialog({
               </div>
             )}
           </div>
-        )}
-
-        {action.requiresDeliveryProof && (
-          <>
-            <TextInput
-              name="receiver_name"
-              label="Receiver Name"
-              value={receiverName}
-              onChange={(event) => {
-                setReceiverName(event.target.value);
-                setFieldErrors((prev) => ({ ...prev, receiver_name: "" }));
-              }}
-              placeholder="Full name of person receiving parcel"
-              error={fieldErrors.receiver_name}
-              maxLength={120}
-              required
-              disabled={submitting}
-            />
-
-            <SelectInput
-              name="proof_type"
-              label="Proof Type"
-              value={proofType}
-              onChange={(event) => {
-                setProofType(event.target.value);
-                setFieldErrors((prev) => ({ ...prev, proof_type: "" }));
-              }}
-              options={PROOF_TYPE_OPTIONS}
-              error={fieldErrors.proof_type}
-              required
-              disabled={submitting}
-            />
-
-            <div className="form-field">
-              <label
-                htmlFor="delivery-proof-file"
-                className="form-field__label"
-              >
-                Proof File (PNG, JPG, WEBP)
-                <span className="form-field__required" aria-hidden="true">
-                  {" "}
-                  *
-                </span>
-              </label>
-
-              <label
-                htmlFor="delivery-proof-file"
-                className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2.5 text-xs transition ${
-                  fieldErrors.proof_file
-                    ? "border-red-400 bg-red-50/40"
-                    : "border-slate-300 bg-slate-50/70 hover:border-[#3144D3]"
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2 text-slate-700">
-                  <Upload size={15} className="shrink-0 text-[#3144D3]" />
-                  <span className="truncate">
-                    {proofFile
-                      ? `${proofFile.name} (${Math.max(1, Math.round(proofFile.size / 1024))} KB)`
-                      : "Choose photo or signature image (max 5 MB)"}
-                  </span>
-                </span>
-                <span className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                  Browse
-                </span>
-              </label>
-
-              <input
-                id="delivery-proof-file"
-                name="proof_file"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                disabled={submitting}
-                onChange={(event) => {
-                  const file = event.target.files?.[0] || null;
-                  setProofFile(file);
-                  setFieldErrors((prev) => ({ ...prev, proof_file: "" }));
-                }}
-                className="sr-only"
-              />
-
-              {fieldErrors.proof_file && (
-                <span className="form-field__error" role="alert">
-                  {fieldErrors.proof_file}
-                </span>
-              )}
-            </div>
-          </>
         )}
 
         <TextArea

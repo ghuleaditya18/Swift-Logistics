@@ -5,7 +5,6 @@ import {
   Truck,
   Headset,
   ClipboardList,
-  Settings as SettingsIcon,
   Package,
   MapPin,
   Receipt,
@@ -29,57 +28,67 @@ import {
 const DISPATCHER_MODULES = [
   {
     title: "Orders",
-    description: "Review and coordinate active customer shipments.",
     path: "/orders",
     icon: Package,
     accentClass: "bg-blue-50 text-[#3144D3]",
   },
   {
     title: "Live Map",
-    description: "Track active fleet routes and delivery progress.",
     path: "/live-map",
     icon: MapPin,
     accentClass: "bg-emerald-50 text-emerald-700",
   },
   {
     title: "Invoices",
-    description: "Inspect billing records and payment statuses.",
     path: "/invoices",
     icon: Receipt,
     accentClass: "bg-amber-50 text-amber-700",
   },
   {
     title: "Reports",
-    description: "Monitor delivery performance and operational trends.",
     path: "/reports",
     icon: BarChart3,
     accentClass: "bg-purple-50 text-purple-700",
   },
 ];
 
-const ADMIN_SHORTCUTS = [
-  {
-    title: "Users Management",
-    description: "Manage staff, dispatcher, and driver accounts.",
-    path: "/users",
-    icon: UsersIcon,
-    accentClass: "bg-blue-50 text-[#3144D3]",
-  },
-  {
-    title: "System Settings",
-    description: "Configure company profile, regional rules, and pricing.",
-    path: "/settings",
-    icon: SettingsIcon,
-    accentClass: "bg-amber-50 text-amber-700",
-  },
-  {
-    title: "Audit Log",
-    description: "Review tracked changes across settings, users, and drivers.",
-    path: "/audit-log",
-    icon: ClipboardList,
-    accentClass: "bg-purple-50 text-purple-700",
-  },
-];
+const READABLE_STATUS_LABELS = {
+  pending: "Pending",
+  assigned: "Assigned",
+  in_transit: "In transit",
+  delivered: "Delivered",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  available: "Available",
+  busy: "Busy",
+  offline: "Offline",
+};
+
+function formatStatusToken(token = "") {
+  const lower = String(token).toLowerCase();
+  if (READABLE_STATUS_LABELS[lower]) {
+    return READABLE_STATUS_LABELS[lower];
+  }
+  const spaced = lower.replace(/_/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function formatActivitySummary(description) {
+  if (!description) return "Activity recorded";
+
+  return String(description).replace(
+    /\b(in_transit|pending|assigned|delivered|failed|cancelled|available|busy|offline)\b/g,
+    (match) => formatStatusToken(match),
+  );
+}
+
+function ActionBadge({ action }) {
+  return (
+    <span className="inline-flex whitespace-nowrap rounded-full border border-blue-200/70 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-[#3144D3]">
+      {formatFieldLabel((action || "").toLowerCase())}
+    </span>
+  );
+}
 
 function Dashboard() {
   const navigate = useNavigate();
@@ -129,7 +138,7 @@ function Dashboard() {
           user_actions: auditData?.summary?.user_actions ?? 0,
         });
 
-        setRecentLogs(auditData?.items || []);
+        setRecentLogs((auditData?.items || []).slice(0, 5));
       } catch (err) {
         if (!isCurrent) return;
         setError(getErrorMessage(err, "Unable to load dashboard summary."));
@@ -147,13 +156,13 @@ function Dashboard() {
     };
   }, [isAdmin, reloadKey]);
 
-  const shortcuts = isAdmin ? ADMIN_SHORTCUTS : DISPATCHER_MODULES;
-
   const recentColumns = [
     {
       key: "created_at",
       label: "Date & Time",
-      width: "22%",
+      width: "1%",
+      headerClassName: "whitespace-nowrap",
+      cellClassName: "whitespace-nowrap",
       render: (value) => (
         <span className="whitespace-nowrap text-slate-600">
           {formatDateTime(value)}
@@ -163,40 +172,29 @@ function Dashboard() {
     {
       key: "actor_email",
       label: "User",
-      width: "26%",
+      width: "1%",
+      headerClassName: "whitespace-nowrap",
+      cellClassName: "whitespace-nowrap",
       render: (value, row) => (
-        <span className="block max-w-[200px] truncate font-medium text-[#111A33]">
+        <span className="block max-w-[240px] truncate whitespace-nowrap font-medium text-[#111A33]">
           {value || row.user_email || "System"}
-        </span>
-      ),
-    },
-    {
-      key: "module",
-      label: "Module",
-      width: "16%",
-      render: (value, row) => (
-        <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-[#111A33]">
-          {formatFieldLabel(value || row.entity_type || "system")}
         </span>
       ),
     },
     {
       key: "action",
       label: "Action",
-      width: "14%",
-      render: (value) => (
-        <span className="inline-flex rounded-full border border-blue-200/70 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-[#3144D3]">
-          {formatFieldLabel((value || "").toLowerCase())}
-        </span>
-      ),
+      width: "1%",
+      headerClassName: "whitespace-nowrap",
+      cellClassName: "whitespace-nowrap",
+      render: (value) => <ActionBadge action={value} />,
     },
     {
       key: "description",
       label: "Summary",
-      width: "22%",
       render: (value) => (
-        <span className="block max-w-[240px] truncate text-slate-600">
-          {value || "Activity recorded"}
+        <span className="block whitespace-normal break-words leading-5 text-slate-600">
+          {formatActivitySummary(value)}
         </span>
       ),
     },
@@ -207,24 +205,23 @@ function Dashboard() {
       aria-labelledby="dashboard-heading"
       className="page-shell"
     >
-      {/* HEADER INTRO */}
-      <div className="page-toolbar">
-        <div className="page-toolbar__copy">
-          <h2
+      <div className="mx-auto w-full max-w-[1100px] space-y-4">
+        {/* HEADER / DESCRIPTION ROW */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <h1
             id="dashboard-heading"
-            className="text-lg font-bold tracking-tight text-[#111A33] sm:text-xl"
+            className="text-lg font-bold tracking-tight text-[#111A33] sm:text-xl lg:sr-only"
           >
-            Welcome to Swift Logistics
-          </h2>
-          <p className="page-toolbar__subtitle mt-0.5">
+            Dashboard
+          </h1>
+
+          <p className="page-toolbar__subtitle order-3 w-full lg:order-1 lg:w-auto lg:flex-1">
             {isAdmin
               ? "Monitor user accounts, system configuration, and recent operational activity."
               : "Coordinate active shipments, fleet routes, invoices, and operational reports."}
           </p>
-        </div>
 
-        {isAdmin && (
-          <div className="page-toolbar__actions">
+          {isAdmin && (
             <Button
               size="small"
               variant="secondary"
@@ -234,153 +231,210 @@ function Dashboard() {
                 setError("");
                 setReloadKey((prev) => prev + 1);
               }}
-              aria-label="Refresh dashboard summary"
+              aria-label="Refresh dashboard"
+              className="order-2 shrink-0 max-sm:min-w-[38px]! max-sm:px-2.5! lg:order-2"
             >
-              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-              <span>Refresh</span>
+              <RefreshCw
+                size={14}
+                aria-hidden="true"
+                className={loading ? "animate-spin" : ""}
+              />
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
+          )}
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+          >
+            {error}
           </div>
         )}
-      </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
-        >
-          {error}
-        </div>
-      )}
+        {/* ADMIN LIVE KPI CARDS */}
+        {isAdmin && (
+          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-stretch sm:gap-3">
+            <SummaryCard
+              title="Total Users"
+              value={userSummary.total_users}
+              icon={UsersIcon}
+              loading={loading}
+              tone="blue"
+              className="w-full sm:w-[174px] sm:flex-none lg:w-[180px]"
+            />
 
-      {/* ADMIN LIVE KPI CARDS */}
-      {isAdmin && (
-        <div className="summary-grid">
-          <SummaryCard
-            title="Total Users"
-            value={userSummary.total_users}
-            icon={UsersIcon}
-            loading={loading}
-            tone="blue"
-          />
+            <SummaryCard
+              title="Drivers"
+              value={userSummary.drivers}
+              icon={Truck}
+              loading={loading}
+              tone="emerald"
+              className="w-full sm:w-[174px] sm:flex-none lg:w-[180px]"
+            />
 
-          <SummaryCard
-            title="Drivers"
-            value={userSummary.drivers}
-            icon={Truck}
-            loading={loading}
-            tone="emerald"
-          />
+            <SummaryCard
+              title="Dispatchers"
+              value={userSummary.dispatchers}
+              icon={Headset}
+              loading={loading}
+              tone="indigo"
+              className="w-full sm:w-[174px] sm:flex-none lg:w-[180px]"
+            />
 
-          <SummaryCard
-            title="Dispatchers"
-            value={userSummary.dispatchers}
-            icon={Headset}
-            loading={loading}
-            tone="indigo"
-          />
+            <SummaryCard
+              title="Audit Logs"
+              value={auditSummary.total_activities}
+              icon={ClipboardList}
+              loading={loading}
+              tone="amber"
+              className="w-full sm:w-[174px] sm:flex-none lg:w-[180px]"
+            />
+          </div>
+        )}
 
-          <SummaryCard
-            title="Audit Logs"
-            value={auditSummary.total_activities}
-            icon={ClipboardList}
-            loading={loading}
-            tone="amber"
-          />
-        </div>
-      )}
-
-      {/* WORKSPACE MODULES */}
-      <div
-        className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
-          isAdmin ? "lg:grid-cols-3" : "lg:grid-cols-4"
-        }`}
-      >
-        {shortcuts.map((module) => {
-          const Icon = module.icon;
-
-          return (
-            <button
-              key={module.path}
-              type="button"
-              onClick={() => navigate(module.path)}
-              className="group flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200 bg-white p-4 text-left shadow-2xs transition hover:border-[#3144D3]/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    aria-hidden="true"
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${module.accentClass}`}
-                  >
-                    <Icon size={17} />
-                  </span>
-
-                  <h3 className="text-sm font-bold text-[#111A33]">
-                    {module.title}
-                  </h3>
-                </div>
-
-                <p className="text-xs leading-5 text-slate-500">
-                  {module.description}
+        {/* ADMIN RECENT AUDIT ACTIVITY / DISPATCHER WORKSPACE */}
+        {isAdmin ? (
+          <section
+            aria-labelledby="recent-activity-heading"
+            className="w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <h2
+                  id="recent-activity-heading"
+                  className="text-sm font-bold text-[#111A33]"
+                >
+                  Recent System Activity
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Recent activities recorded in the system.
                 </p>
               </div>
 
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#3144D3] transition-transform group-hover:translate-x-0.5">
-                Open {module.title}
-                <ArrowRight size={14} aria-hidden="true" />
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* ADMIN RECENT AUDIT ACTIVITY */}
-      {isAdmin ? (
-        <section
-          aria-labelledby="recent-activity-heading"
-          className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5">
-            <div>
-              <h3
-                id="recent-activity-heading"
-                className="text-sm font-bold text-[#111A33]"
+              <Button
+                size="small"
+                variant="secondary"
+                onClick={() => navigate("/audit-log")}
+                className="hidden! sm:inline-flex!"
               >
-                Recent System Activity
-              </h3>
-              <p className="text-xs text-slate-500">
-                Recent activities recorded in the system.
-              </p>
+                View All Logs
+              </Button>
             </div>
 
-            <Button
-              size="small"
-              variant="secondary"
-              onClick={() => navigate("/audit-log")}
-            >
-              View All Logs
-            </Button>
-          </div>
+            {/* Mobile Stacked Cards (< 640px) */}
+            <div className="sm:hidden" aria-busy={loading}>
+              {loading ? (
+                <div
+                  className="data-table__state"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span className="data-table__spinner" aria-hidden="true" />
+                  <span>Loading data...</span>
+                </div>
+              ) : recentLogs.length === 0 ? (
+                <div className="data-table__state px-4 text-center">
+                  <span className="data-table__empty-title">
+                    No audit activities recorded yet.
+                  </span>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {recentLogs.map((log, index) => (
+                    <article
+                      key={log.id || index}
+                      className="space-y-1.5 px-4 py-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <ActionBadge action={log.action} />
+                        <span className="text-xs text-slate-600">
+                          {formatDateTime(log.created_at)}
+                        </span>
+                      </div>
+                      <p className="break-words text-[13px] font-semibold text-[#111A33]">
+                        {log.actor_email || log.user_email || "System"}
+                      </p>
+                      <p className="break-words text-[13px] leading-5 text-slate-600">
+                        {formatActivitySummary(log.description)}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              )}
 
-          <DataTable
-            columns={recentColumns}
-            data={recentLogs}
-            loading={loading}
-            compact
-            emptyMessage="No audit activities recorded yet."
-            className="rounded-none! border-0!"
-          />
-        </section>
-      ) : (
-        <section className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-center sm:p-6">
-          <h3 className="text-sm font-semibold text-[#111A33]">
-            Dispatch Operations Queue
-          </h3>
-          <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-slate-500">
-            Use the shortcuts above to review active orders, monitor live fleet
-            routes, inspect invoices, and view operational reports.
-          </p>
-        </section>
-      )}
+              <div className="border-t border-slate-200 px-4 py-3">
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => navigate("/audit-log")}
+                  className="w-full"
+                >
+                  View All Logs
+                </Button>
+              </div>
+            </div>
+
+            {/* Tablet & Desktop Table (>= 640px) */}
+            <div className="hidden sm:block">
+              <DataTable
+                columns={recentColumns}
+                data={recentLogs}
+                loading={loading}
+                compact
+                emptyMessage="No audit activities recorded yet."
+                className="rounded-none! border-0! [&_.data-table]:min-w-0!"
+              />
+            </div>
+          </section>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {DISPATCHER_MODULES.map((module) => {
+                const Icon = module.icon;
+
+                return (
+                  <button
+                    key={module.path}
+                    type="button"
+                    onClick={() => navigate(module.path)}
+                    className="group flex flex-col items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left shadow-2xs transition hover:border-[#3144D3]/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3144D3]"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${module.accentClass}`}
+                      >
+                        <Icon size={16} />
+                      </span>
+
+                      <h2 className="text-sm font-bold text-[#111A33]">
+                        {module.title}
+                      </h2>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#3144D3] transition-transform group-hover:translate-x-0.5">
+                      Open {module.title}
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <section className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-center sm:p-6">
+              <h2 className="text-sm font-semibold text-[#111A33]">
+                Dispatch Operations Queue
+              </h2>
+              <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-slate-600">
+                Use the shortcuts above to review active orders, monitor live
+                fleet routes, inspect invoices, and view operational reports.
+              </p>
+            </section>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

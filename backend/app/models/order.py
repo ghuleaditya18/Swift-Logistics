@@ -234,6 +234,11 @@ class Order(TimestampMixin, Base):
         nullable=True,
     )
 
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     picked_up_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

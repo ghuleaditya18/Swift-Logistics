@@ -21,6 +21,7 @@ from app.models.enums import (
     DriverStatus,
     OrderCategory,
     OrderStatus,
+    ProofType,
     UserRole,
 )
 from app.models.invoice import Invoice
@@ -66,6 +67,7 @@ from app.services.drivers_service import (
     is_concurrency_conflict_error,
     lock_user_and_driver,
     release_driver_from_order,
+    set_driver_availability_status,
 )
 from app.services.notifications_service import (
     NOTIFIABLE_ORDER_EVENTS,
@@ -132,9 +134,10 @@ ALLOWED_PROOF_EXTENSIONS = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
 }
 ALLOWED_PROOF_CONTENT_TYPES = frozenset(ALLOWED_PROOF_EXTENSIONS.values())
+PNG_MAGIC_HEADER = b"\x89PNG\r\n\x1a\n"
+JPEG_MAGIC_PREFIX = b"\xff\xd8\xff"
 MONEY_QUANT = Decimal("0.01")
 TAX_RATE_QUANT = Decimal("0.0001")
 
@@ -772,9 +775,35 @@ def _round_money(value: Decimal) -> Decimal:
     return value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
+def _get_proof_upload_dir() -> Path:
+    upload_dir = Path(settings.PROOF_UPLOAD_DIR)
+    if not upload_dir.is_absolute():
+        upload_dir = Path(__file__).resolve().parents[2] / upload_dir
+    return upload_dir
+
+
+def _detect_proof_image_format(proof_bytes: bytes) -> tuple[str, str]:
+    """Inspect file magic bytes to verify genuine PNG or JPEG content."""
+    if (
+        len(proof_bytes) >= 24
+        and proof_bytes.startswith(PNG_MAGIC_HEADER)
+        and proof_bytes[12:16] == b"IHDR"
+    ):
+        return ".png", "image/png"
+
+    if len(proof_bytes) >= 4 and proof_bytes.startswith(JPEG_MAGIC_PREFIX):
+        return ".jpg", "image/jpeg"
+
+    raise HTTPException(
+        status_code=422,
+        detail="Proof file must be a valid JPEG or PNG image.",
+    )
+
+
 def _store_proof_file(
     *,
     order_id: uuid.UUID,
+    proof_type: ProofType,
     proof_bytes: bytes | None,
     proof_filename: str | None,
     proof_content_type: str | None,
@@ -791,40 +820,113 @@ def _store_proof_file(
             detail="Proof file size cannot exceed 5 MB.",
         )
 
-    ext = Path(proof_filename or "").suffix.lower()
-    clean_ct = (proof_content_type or "").split(";")[0].strip().lower()
+    detected_ext, detected_mime = _detect_proof_image_format(proof_bytes)
 
-    if ext not in ALLOWED_PROOF_EXTENSIONS:
-        if clean_ct == "image/png":
-            ext = ".png"
-        elif clean_ct == "image/jpeg":
-            ext = ".jpg"
-        elif clean_ct == "image/webp":
-            ext = ".webp"
-        else:
-            raise HTTPException(
-                status_code=422,
-                detail="Proof file must be a PNG, JPG, or WEBP image.",
-            )
-
-    if clean_ct and clean_ct not in ALLOWED_PROOF_CONTENT_TYPES:
+    if proof_type == ProofType.SIGNATURE and detected_mime != "image/png":
         raise HTTPException(
             status_code=422,
-            detail=(
-                "Proof file must have an image/png, image/jpeg, "
-                "or image/webp content type."
-            ),
+            detail="Drawn signature proof must be a valid PNG image.",
         )
 
-    upload_dir = Path(settings.PROOF_UPLOAD_DIR)
-    if not upload_dir.is_absolute():
-        upload_dir = Path(__file__).resolve().parents[2] / upload_dir
+    ext = Path(proof_filename or "").suffix.lower()
+    if ext:
+        expected_mime_for_ext = ALLOWED_PROOF_EXTENSIONS.get(ext)
+        if expected_mime_for_ext is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Proof file must be a JPEG or PNG image.",
+            )
+        if expected_mime_for_ext != detected_mime:
+            raise HTTPException(
+                status_code=422,
+                detail="Proof file extension does not match its image content.",
+            )
+
+    clean_ct = (proof_content_type or "").split(";")[0].strip().lower()
+    if clean_ct and clean_ct != "application/octet-stream":
+        if clean_ct not in ALLOWED_PROOF_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Proof file must have an image/jpeg or image/png content type."
+                ),
+            )
+        if clean_ct != detected_mime:
+            raise HTTPException(
+                status_code=422,
+                detail="Proof file content type does not match its image content.",
+            )
+
+    upload_dir = _get_proof_upload_dir().resolve()
     upload_dir.mkdir(parents=True, exist_ok=True)
 
-    target_name = f"{order_id}_{uuid.uuid4().hex}{ext}"
-    target_path = upload_dir / target_name
+    target_name = f"{order_id}_{uuid.uuid4().hex}{detected_ext}"
+    target_path = (upload_dir / target_name).resolve()
+    if not target_path.is_relative_to(upload_dir):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid proof storage path.",
+        )
+
     target_path.write_bytes(proof_bytes)
     return target_path
+
+
+async def get_order_proof_file(
+    db: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    actor: User,
+) -> tuple[Path, str, str]:
+    """Return (file_path, media_type, download_name) strictly for staff."""
+    if actor.role not in (UserRole.ADMIN, UserRole.DISPATCHER):
+        raise HTTPException(
+            status_code=403,
+            detail="Only staff members can view proof of delivery files.",
+        )
+
+    row = (
+        await db.execute(
+            select(Order, Proof)
+            .outerjoin(Proof, Proof.order_id == Order.id)
+            .where(Order.id == order_id)
+        )
+    ).first()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    order, proof = row
+    if proof is None or not proof.file_path:
+        raise HTTPException(
+            status_code=404,
+            detail="Proof of delivery not found for this order.",
+        )
+
+    upload_dir = _get_proof_upload_dir().resolve()
+    candidate = Path(proof.file_path)
+    resolved_path = (
+        candidate.resolve()
+        if candidate.is_absolute()
+        else (upload_dir / candidate).resolve()
+    )
+
+    if not resolved_path.is_relative_to(upload_dir):
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid proof file location.",
+        )
+
+    if not resolved_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Proof file is no longer available in storage.",
+        )
+
+    raw_head = resolved_path.read_bytes()[:32]
+    detected_ext, detected_mime = _detect_proof_image_format(raw_head)
+    download_name = f"proof-{order.number}{detected_ext}"
+    return resolved_path, detected_mime, download_name
 
 
 async def transition_order_status(
@@ -962,11 +1064,25 @@ async def transition_order_status(
             order.status = OrderStatus.PENDING
             order.driver_id = None
             order.assigned_at = None
+            order.accepted_at = None
 
         elif (old_status, new_status) == (
             OrderStatus.ASSIGNED,
             OrderStatus.IN_TRANSIT,
         ):
+            if order.driver_id is not None:
+                driver_user, driver = await lock_user_and_driver(
+                    db,
+                    driver_id=order.driver_id,
+                )
+                if driver is not None and driver_user is not None:
+                    if driver_user.is_active:
+                        set_driver_availability_status(
+                            driver,
+                            DriverStatus.BUSY,
+                            now_utc=now_utc,
+                            is_active=True,
+                        )
             order.status = OrderStatus.IN_TRANSIT
             order.picked_up_at = now_utc
             event_reason = payload.reason or "Order picked up and in transit."
@@ -1015,6 +1131,7 @@ async def transition_order_status(
 
             written_proof_path = _store_proof_file(
                 order_id=order.id,
+                proof_type=payload.proof_type,
                 proof_bytes=proof_bytes,
                 proof_filename=proof_filename,
                 proof_content_type=proof_content_type,
@@ -1111,6 +1228,7 @@ async def transition_order_status(
             order.status = OrderStatus.PENDING
             order.driver_id = None
             order.assigned_at = None
+            order.accepted_at = None
             order.picked_up_at = None
             order.failed_at = None
             event_reason = (
@@ -1149,6 +1267,7 @@ async def transition_order_status(
                         driver_user,
                         now_utc=now_utc,
                     )
+            order.accepted_at = None
             order.status = OrderStatus.CANCELLED
 
         order.version += 1

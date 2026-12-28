@@ -110,3 +110,10 @@ export const confirmOrdersCsv = async (file, expectedChecksum = "") => {
   });
   return response.data;
 };
+
+export const getOrderProofBlob = async (orderId) => {
+  const response = await api.get(`/orders/${orderId}/proof`, {
+    responseType: "blob",
+  });
+  return response.data;
+};

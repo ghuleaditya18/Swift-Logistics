@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -11,19 +12,22 @@ import { ShieldAlert } from "lucide-react";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { ThemeProvider } from "./context/ThemeContext.jsx";
 import { getDefaultRouteForRole, useAuth } from "./context/useAuth.js";
-import AppLayout from "./components/layout/AppLayout";
 import Button from "./components/common/Button";
 import Login from "./pages/auth/Login";
-import Dashboard from "./pages/dashboard/Dashboard";
-import Users from "./pages/users/Users";
-import Drivers from "./pages/drivers/Drivers";
-import Notifications from "./pages/notifications/Notifications";
-import Orders from "./pages/orders/Orders";
-import OrderDetails from "./pages/orders/OrderDetails";
-import NewOrder from "./pages/orders/NewOrder";
-import Settings from "./pages/settings/Settings";
-import AuditLog from "./pages/auditLog/AuditLog";
-import DialogTest from "./pages/dashboard/DialogTest";
+
+const AppLayout = lazy(() => import("./components/layout/AppLayout"));
+const Dashboard = lazy(() => import("./pages/dashboard/Dashboard"));
+const Users = lazy(() => import("./pages/users/Users"));
+const Drivers = lazy(() => import("./pages/drivers/Drivers"));
+const Notifications = lazy(() => import("./pages/notifications/Notifications"));
+const Orders = lazy(() => import("./pages/orders/Orders"));
+const OrderDetails = lazy(() => import("./pages/orders/OrderDetails"));
+const NewOrder = lazy(() => import("./pages/orders/NewOrder"));
+const Settings = lazy(() => import("./pages/settings/Settings"));
+const AuditLog = lazy(() => import("./pages/auditLog/AuditLog"));
+const DriverDashboard = lazy(() => import("./pages/driver/DriverDashboard"));
+const DriverJobDetails = lazy(() => import("./pages/driver/DriverJobDetails"));
+const DialogTest = lazy(() => import("./pages/dashboard/DialogTest"));
 
 function SessionLoadingScreen() {
   return (
@@ -112,24 +116,10 @@ function RootRedirect() {
 }
 
 function ModulePlaceholder() {
-  const location = useLocation();
-
-  const title = location.pathname
-    .split("/")
-    .filter(Boolean)
-    .pop()
-    ?.replace(/-/g, " ");
-
-  const pageTitle = title
-    ? title.replace(/\b\w/g, (char) => char.toUpperCase())
-    : "Module";
-
   return (
     <div className="p-4 md:p-7">
       <section className="rounded-xl border border-slate-200 bg-white p-8">
-        <h2 className="text-xl font-bold text-[#111A33]">{pageTitle}</h2>
-
-        <p className="mt-2 text-sm text-slate-500">
+        <p className="text-sm text-slate-500">
           This module is scheduled for implementation.
         </p>
       </section>
@@ -142,7 +132,8 @@ function App() {
     <ThemeProvider>
       <AuthProvider>
         <BrowserRouter>
-        <Routes>
+          <Suspense fallback={<SessionLoadingScreen />}>
+            <Routes>
           <Route path="/login" element={<PublicOnlyLoginRoute />} />
           <Route path="/" element={<RootRedirect />} />
 
@@ -270,7 +261,16 @@ function App() {
               path="/jobs"
               element={
                 <ProtectedRoute allowedRoles={["driver"]}>
-                  <Orders />
+                  <DriverDashboard />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
+              path="/jobs/:id"
+              element={
+                <ProtectedRoute allowedRoles={["driver"]}>
+                  <DriverJobDetails />
                 </ProtectedRoute>
               }
             />
@@ -297,6 +297,7 @@ function App() {
             <Route path="*" element={<ModulePlaceholder />} />
           </Route>
         </Routes>
+          </Suspense>
       </BrowserRouter>
     </AuthProvider>
     </ThemeProvider>

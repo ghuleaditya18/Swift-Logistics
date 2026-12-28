@@ -15,7 +15,6 @@ import {
   History,
   Menu,
   X,
-  LogOut,
   PlusCircle,
 } from "lucide-react";
 
@@ -105,8 +104,6 @@ function Sidebar({
   onToggleCollapse,
   mobileOpen,
   onClose,
-  onLogout,
-  loggingOut = false,
   width = 260,
   minWidth = 220,
   maxWidth = 360,
@@ -198,20 +195,26 @@ function Sidebar({
 
       <div className="sidebar__top">
         <div className="sidebar__brand-area">
-          <div className="sidebar__brand">
+          <div
+            className={`sidebar__brand ${
+              isCollapsedView ? "justify-center" : ""
+            }`}
+          >
             {!isCollapsedView ? (
               // Expanded sidebar: Cropped SS4 logo mark + brand text
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
-                  src="/swift-logistics-mark.png"
+                  src="/swift-logistics-mark.webp"
                   alt="Swift Logistics"
+                  width={146}
+                  height={49}
                   className="h-[22px] w-auto shrink-0 object-contain"
                 />
 
                 <div className="sidebar__brand-copy">
                   <span className="sidebar__brand-name">Swift Logistics</span>
                   <span className="sidebar__brand-subtitle">
-                    ORDER MANAGEMENT
+                    Order Management
                   </span>
                 </div>
               </div>
@@ -225,9 +228,11 @@ function Sidebar({
                 title="Expand sidebar"
               >
                 <img
-                  src="/swift-logistics-mark.png"
+                  src="/swift-logistics-mark.webp"
                   alt="Swift Logistics"
-                  className="sidebar__brand-mark h-auto w-8 object-contain"
+                  width={146}
+                  height={49}
+                  className="sidebar__brand-mark h-auto w-7 object-contain"
                 />
 
                 <span className="sidebar__brand-hover-icon">
@@ -304,32 +309,6 @@ function Sidebar({
           </div>
         ))}
       </nav>
-
-      {onLogout && (
-        <div className="sidebar__footer-actions">
-          <button
-            type="button"
-            onClick={() => {
-              onClose?.();
-              onLogout();
-            }}
-            disabled={loggingOut}
-            title={isCollapsedView ? "Logout" : undefined}
-            aria-label={isCollapsedView ? "Logout" : undefined}
-            className="sidebar__logout"
-          >
-            <span className="sidebar__link-icon">
-              <LogOut size={20} strokeWidth={1.8} />
-            </span>
-
-            {!isCollapsedView && (
-              <span className="sidebar__link-label">
-                {loggingOut ? "Logging out..." : "Logout"}
-              </span>
-            )}
-          </button>
-        </div>
-      )}
 
       {!isCollapsedView && onWidthChange && (
         <div

@@ -16,6 +16,7 @@ from fastapi import (
     status,
 )
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -565,4 +566,28 @@ async def get_order_events(
         db=db,
         order_id=order_id,
         actor=current_user,
+    )
+
+
+@router.get("/{order_id}/proof")
+async def get_order_proof(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(staff_required),
+):
+    file_path, media_type, download_name = (
+        await orders_service.get_order_proof_file(
+            db=db,
+            order_id=order_id,
+            actor=current_user,
+        )
+    )
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{download_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

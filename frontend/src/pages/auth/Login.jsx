@@ -110,9 +110,13 @@ function Login() {
 
       <aside className="relative hidden min-w-0 overflow-hidden bg-[#142440] text-white lg:flex lg:flex-col lg:justify-between">
         <img
-          src="/login-hero.jpg"
+          src="/login-hero.webp"
           alt=""
           aria-hidden="true"
+          width={960}
+          height={857}
+          fetchPriority="high"
+          decoding="async"
           className="pointer-events-none absolute inset-0 h-full w-full object-cover object-left-bottom"
         />
 
@@ -219,15 +223,17 @@ function Login() {
           <div className="mb-8 flex flex-col items-center text-center sm:mb-10">
             <div className="flex items-center justify-center gap-2.5">
               <img
-                src="/swift-logistics-mark.png"
+                src="/swift-logistics-mark.webp"
                 alt="Swift Logistics"
+                width={146}
+                height={49}
                 className="h-7 w-auto object-contain"
               />
               <span className="text-2xl font-extrabold italic tracking-tight text-[#111A33]">
                 Swift Logistics
               </span>
             </div>
-            <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-widest text-slate-400 lg:hidden">
+            <p className="mt-1.5 text-xs font-semibold uppercase tracking-widest text-slate-600 lg:hidden">
               Order Management System
             </p>
           </div>

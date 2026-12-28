@@ -8,20 +8,20 @@ import { useAuth } from "../../context/useAuth";
 import "./layout.css";
 
 const pageTitles = {
-  "/dashboard": "Dashboard",
+  "/dashboard": "",
   "/orders": "",
-  "/orders/new": "New Order",
-  "/live-map": "Live Map",
+  "/orders/new": "",
+  "/live-map": "",
   "/drivers": "",
-  "/invoices": "Invoices",
+  "/invoices": "",
   "/notifications": "",
-  "/reports": "Reports",
-  "/users": "Users",
-  "/settings": "Settings",
-  "/audit-log": "Audit Log",
-  "/jobs": "My Jobs",
-  "/job-history": "Job History",
-  "/location": "Location Sharing",
+  "/reports": "",
+  "/users": "",
+  "/settings": "",
+  "/audit-log": "",
+  "/jobs": "",
+  "/job-history": "",
+  "/location": "",
 };
 
 const DEFAULT_SIDEBAR_WIDTH = 260;
@@ -107,16 +107,21 @@ function AppLayout() {
   const isOrderDetailRoute =
     location.pathname.startsWith("/orders/") &&
     location.pathname !== "/orders/new";
+  const isDriverJobDetailRoute = location.pathname.startsWith("/jobs/");
 
   const pageTitle = isOrderDetailRoute
     ? "Order Details"
-    : pageTitles[location.pathname] ?? "Swift Logistics";
+    : isDriverJobDetailRoute
+      ? "Job Details"
+      : pageTitles[location.pathname] ?? "";
 
   const pageBreadcrumb = isOrderDetailRoute
     ? user?.role === "driver"
       ? "My Jobs / Order Details"
       : "Orders / Order Details"
-    : pageTitles[location.pathname] ?? "Swift Logistics";
+    : isDriverJobDetailRoute
+      ? "My Jobs / Job Details"
+      : pageTitles[location.pathname] ?? "";
 
   const toggleSidebar = () => {
     setCollapsed((previous) => !previous);
@@ -154,8 +159,6 @@ function AppLayout() {
         onToggleCollapse={toggleSidebar}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
-        onLogout={handleLogout}
-        loggingOut={loggingOut}
         width={sidebarWidth}
         minWidth={MIN_SIDEBAR_WIDTH}
         maxWidth={MAX_SIDEBAR_WIDTH}

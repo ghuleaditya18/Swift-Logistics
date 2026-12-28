@@ -19,6 +19,7 @@ function DataTable({
   emptyMessage = "No records found.",
   rowKey = "id",
   compact = false,
+  autoWidth = false,
   className = "",
 }) {
   const getRowKey = (row, index) => {
@@ -34,7 +35,7 @@ function DataTable({
       aria-busy={loading}
       className={`data-table-wrapper ${
         compact ? "data-table-wrapper--compact" : ""
-      } ${className}`}
+      } ${autoWidth ? "data-table-wrapper--auto" : ""} ${className}`}
     >
 
       <div className="data-table-scroll">

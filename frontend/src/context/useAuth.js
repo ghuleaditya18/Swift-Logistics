@@ -39,6 +39,9 @@ const ROLE_ROUTE_ALLOWLIST = {
 export function canRoleAccessPath(role, pathname) {
   const allowed = ROLE_ROUTE_ALLOWLIST[role];
   if (!allowed) return false;
+  if (role === "driver" && pathname.startsWith("/jobs/")) {
+    return true;
+  }
   return allowed.includes(pathname);
 }
 

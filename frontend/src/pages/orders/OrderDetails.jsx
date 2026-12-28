@@ -30,7 +30,7 @@ import {
   getAllowedStatusActions,
   getStatusLabel,
 } from "../../components/orders/orderStatusUtils";
-import { getLocationConfig, getOrderDetail } from "../../api/orders";
+import { getLocationConfig, getOrderDetail, getOrderProofBlob } from "../../api/orders";
 import { useAuth } from "../../context/useAuth";
 import {
   formatCurrency,
@@ -100,6 +100,9 @@ function OrderDetails() {
 
   const [toast, setToast] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState("");
+  const [proofLoading, setProofLoading] = useState(false);
+  const [proofError, setProofError] = useState("");
   const [statusDialog, setStatusDialog] = useState({
     open: false,
     action: null,
@@ -165,6 +168,46 @@ function OrderDetails() {
       active = false;
     };
   }, [isStaff]);
+
+  useEffect(() => {
+    return () => {
+      if (proofPreviewUrl) {
+        try {
+          URL.revokeObjectURL(proofPreviewUrl);
+        } catch {
+          // Ignore revoke errors in constrained environments
+        }
+      }
+    };
+  }, [proofPreviewUrl]);
+
+  const handleLoadStaffProof = async () => {
+    if (!order?.id || proofLoading || !isStaff) return;
+    try {
+      setProofLoading(true);
+      setProofError("");
+      const blob = await getOrderProofBlob(order.id);
+      const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : "";
+      if (!url) {
+        setProofError("Unable to render proof image preview.");
+        return;
+      }
+      setProofPreviewUrl((prev) => {
+        if (prev) {
+          try {
+            URL.revokeObjectURL(prev);
+          } catch {
+            // Ignore revoke errors
+          }
+        }
+        return url;
+      });
+    } catch (err) {
+      setProofError(getErrorMessage(err, "Unable to load proof image."));
+    } finally {
+      setProofLoading(false);
+    }
+  };
 
   const handleCopyTracking = async () => {
     if (!order?.tracking_code || !navigator.clipboard?.writeText) return;
@@ -627,28 +670,60 @@ function OrderDetails() {
                     Proof of Delivery
                   </h3>
                   {order.proof ? (
-                    <dl className="grid grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-                      <InfoRow
-                        label="Receiver Name"
-                        value={order.proof.receiver_name}
-                      />
-                      <InfoRow
-                        label="Proof Type"
-                        value={formatFieldLabel(order.proof.proof_type)}
-                      />
-                      <InfoRow
-                        label="Delivered At"
-                        value={formatDateTime(order.proof.delivered_at)}
-                      />
-                      <InfoRow
-                        label="Proof File"
-                        value={
-                          order.proof.has_file
-                            ? `Uploaded (${(order.proof.file_extension || "image").toUpperCase()})`
-                            : "Recorded"
-                        }
-                      />
-                    </dl>
+                    <div className="space-y-2.5">
+                      <dl className="grid grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                        <InfoRow
+                          label="Receiver Name"
+                          value={order.proof.receiver_name}
+                        />
+                        <InfoRow
+                          label="Proof Type"
+                          value={formatFieldLabel(order.proof.proof_type)}
+                        />
+                        <InfoRow
+                          label="Delivered At"
+                          value={formatDateTime(order.proof.delivered_at)}
+                        />
+                        <InfoRow
+                          label="Proof File"
+                          value={
+                            order.proof.has_file
+                              ? `Uploaded (${(order.proof.file_extension || "image").toUpperCase()})`
+                              : "Recorded"
+                          }
+                        />
+                      </dl>
+
+                      {isStaff && order.proof.has_file && (
+                        <div className="space-y-2">
+                          {proofPreviewUrl ? (
+                            <div className="overflow-hidden rounded-lg border border-slate-200 bg-white p-2">
+                              <img
+                                src={proofPreviewUrl}
+                                alt={`Proof of delivery for ${order.number}`}
+                                className="mx-auto max-h-56 w-full object-contain"
+                              />
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="secondary"
+                              loading={proofLoading}
+                              disabled={proofLoading}
+                              onClick={handleLoadStaffProof}
+                            >
+                              <span>View Proof Image</span>
+                            </Button>
+                          )}
+                          {proofError && (
+                            <p role="alert" className="text-xs text-red-600">
+                              {proofError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-3 text-xs text-slate-500">
                       Delivery proof will appear once the order is marked Delivered.

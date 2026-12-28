@@ -269,6 +269,7 @@ class OrderResponse(BaseModel):
     retry_count: int
     failure_reason: str | None = None
     assigned_at: datetime | None = None
+    accepted_at: datetime | None = None
     picked_up_at: datetime | None = None
     delivered_at: datetime | None = None
     failed_at: datetime | None = None

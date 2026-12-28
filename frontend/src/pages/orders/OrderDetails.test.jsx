@@ -234,8 +234,13 @@ describe("OrderDetails & Conflict Recovery (OR-4)", () => {
     expect(screen.getByRole("button", { name: /Assign Driver/i })).toBeInTheDocument();
   });
 
-  it("renders delivered order driver, proof, invoice, timeline, and hides Edit Order", async () => {
+  it("renders delivered order driver, proof, invoice, timeline, staff proof preview, and hides Edit Order", async () => {
     vi.spyOn(ordersApi, "getOrderDetail").mockResolvedValue(DELIVERED_DETAIL);
+    const proofSpy = vi
+      .spyOn(ordersApi, "getOrderProofBlob")
+      .mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:staff-proof-preview");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
     renderOrderDetails({ orderId: "ord-delivered", role: "admin" });
 
@@ -250,6 +255,14 @@ describe("OrderDetails & Conflict Recovery (OR-4)", () => {
     expect(screen.getByText("Uploaded (PNG)")).toBeInTheDocument();
     expect(screen.getByText("Paid (upi)")).toBeInTheDocument();
     expect(screen.getByText("Delivered to Riya Kulkarni.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /View Proof Image/i }));
+    await waitFor(() => {
+      expect(proofSpy).toHaveBeenCalledWith("ord-delivered");
+    });
+    expect(
+      await screen.findByAltText(/Proof of delivery for ORD-20261224-0099/i),
+    ).toHaveAttribute("src", "blob:staff-proof-preview");
 
     expect(
       screen.queryByRole("button", { name: /Edit Order/i }),

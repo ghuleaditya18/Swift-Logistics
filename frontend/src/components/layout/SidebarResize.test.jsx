@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import AppLayout from "./AppLayout";
 import { AuthContext } from "../../context/useAuth";
 import { ThemeProvider } from "../../context/ThemeContext";
 
-function renderAppLayout(role = "admin") {
+function renderAppLayout(role = "admin", initialPath = "/dashboard") {
   return render(
     <ThemeProvider>
       <AuthContext.Provider
@@ -23,10 +23,15 @@ function renderAppLayout(role = "admin") {
           logout: vi.fn(),
         }}
       >
-        <MemoryRouter initialEntries={["/dashboard"]}>
+        <MemoryRouter initialEntries={[initialPath]}>
           <Routes>
             <Route element={<AppLayout />}>
               <Route path="/dashboard" element={<div>Dashboard Content</div>} />
+              <Route path="/users" element={<div>Users Content</div>} />
+              <Route path="/settings" element={<div>Settings Content</div>} />
+              <Route path="/audit-log" element={<div>Audit Log Content</div>} />
+              <Route path="/orders/new" element={<div>New Order Content</div>} />
+              <Route path="/orders/:id" element={<div>Order Details Content</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -102,10 +107,39 @@ describe("Sidebar Width Resizing & Persistence", () => {
     fireEvent.keyDown(resizer, { key: "End" });
     expect(layoutEl.style.getPropertyValue("--sidebar-width")).toBe("360px");
 
-    // Collapsing hides resizer
+    // Collapsing hides resizer and centers the collapsed brand logo container
     fireEvent.click(screen.getByRole("button", { name: /Collapse sidebar/i }));
     expect(
       screen.queryByRole("separator", { name: /Resize sidebar/i }),
     ).not.toBeInTheDocument();
+    expect(container.querySelector(".sidebar__brand")).toHaveClass(
+      "justify-center",
+    );
+  });
+
+  it("removes Logout from the sidebar and avoids duplicating sidebar module names in the page header", () => {
+    const { container, unmount } = renderAppLayout("admin", "/dashboard");
+    const sidebar = container.querySelector("aside.sidebar");
+    const header = container.querySelector("header.app-header");
+
+    expect(
+      within(sidebar).queryByRole("button", { name: /Logout/i }),
+    ).not.toBeInTheDocument();
+    expect(within(header).queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    unmount();
+
+    for (const path of ["/users", "/settings", "/audit-log", "/orders/new"]) {
+      const r = renderAppLayout("admin", path);
+      const h = r.container.querySelector("header.app-header");
+      expect(within(h).queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+      r.unmount();
+    }
+
+    const detailRender = renderAppLayout("admin", "/orders/ord-1");
+    const detailHeader = detailRender.container.querySelector("header.app-header");
+    expect(
+      within(detailHeader).getByRole("heading", { level: 1, name: "Order Details" }),
+    ).toBeInTheDocument();
+    detailRender.unmount();
   });
 });
