@@ -7,6 +7,7 @@ import { CustomerImportPage } from '../pages/CustomerImportPage'
 import { CustomerProfilePage } from '../pages/CustomerProfilePage'
 import { CustomersPage } from '../pages/CustomersPage'
 import { DashboardPage } from '../pages/DashboardPage'
+import { LeadsPage } from '../pages/LeadsPage'
 import { LoginPage } from '../pages/LoginPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { SettingsPage } from '../pages/SettingsPage'
@@ -29,6 +30,7 @@ export function AppRoutes() {
             path="/customers/:customerId"
             element={<CustomerProfilePage />}
           />
+          <Route path="/leads" element={<LeadsPage />} />
           <Route path="/activities" element={<ActivitiesPage />} />
 
           <Route element={<RoleRoute allowedRoles={[ROLES.ADMIN]} />}>

@@ -26,6 +26,13 @@ export const NAV_ITEMS = [
     description: 'Customer accounts and contacts',
   },
   {
+    key: 'leads',
+    label: 'Leads',
+    path: '/leads',
+    allowedRoles: [ROLES.ADMIN, ROLES.MANAGER, ROLES.AGENT],
+    description: 'Sales pipeline and stage tracking',
+  },
+  {
     key: 'activities',
     label: 'Activities',
     path: '/activities',

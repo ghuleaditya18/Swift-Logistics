@@ -1,5 +1,6 @@
 import {
   Activity,
+  Kanban,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,6 +17,7 @@ import { getVisibleNavItems } from '../../utils/permissions'
 const NAV_ICONS = {
   dashboard: LayoutDashboard,
   customers: Users,
+  leads: Kanban,
   activities: Activity,
   users: UserCog,
   'audit-logs': ScrollText,
