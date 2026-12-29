@@ -1,5 +1,6 @@
 import {
   Activity,
+  CalendarClock,
   Kanban,
   LayoutDashboard,
   PanelLeftClose,
@@ -18,6 +19,7 @@ const NAV_ICONS = {
   dashboard: LayoutDashboard,
   customers: Users,
   leads: Kanban,
+  'follow-ups': CalendarClock,
   activities: Activity,
   users: UserCog,
   'audit-logs': ScrollText,

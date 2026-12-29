@@ -27,6 +27,7 @@ import {
 } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
 import { useDebounce } from '../hooks/useDebounce'
+import { createFollowUp } from '../services/followUpService'
 import {
   changeLeadStage,
   createLead,
@@ -158,6 +159,9 @@ export function LeadsPage() {
   const [activityTitle, setActivityTitle] = useState('')
   const [activityDetails, setActivityDetails] = useState('')
   const [loggingActivity, setLoggingActivity] = useState(false)
+  const [followUpType, setFollowUpType] = useState('call')
+  const [followUpDueAt, setFollowUpDueAt] = useState('')
+  const [schedulingFollowUp, setSchedulingFollowUp] = useState(false)
   const [targetStage, setTargetStage] = useState('new')
 
   const loadLeads = useCallback(async () => {
@@ -385,6 +389,28 @@ export function LeadsPage() {
       setDetailError(extractApiError(error, 'Failed to update lead.'))
     } finally {
       setSavingDetail(false)
+    }
+  }
+
+  const handleScheduleFollowUp = async (event) => {
+    event.preventDefault()
+    if (!selectedLead || !followUpDueAt) return
+    setSchedulingFollowUp(true)
+    setDetailError(null)
+    try {
+      await createFollowUp({
+        lead_id: selectedLead.id,
+        type: followUpType,
+        due_at: new Date(followUpDueAt).toISOString(),
+      })
+      setFollowUpDueAt('')
+      setSuccessMessage(`Follow-up scheduled for "${selectedLead.name}".`)
+    } catch (error) {
+      setDetailError(
+        extractApiError(error, 'Failed to schedule follow-up.')
+      )
+    } finally {
+      setSchedulingFollowUp(false)
     }
   }
 
@@ -998,6 +1024,46 @@ export function LeadsPage() {
               <div className="flex justify-end">
                 <Button type="submit" variant="primary" loading={loggingActivity}>
                   Log Activity
+                </Button>
+              </div>
+            </form>
+
+            {/* Quick Schedule Follow-up */}
+            <form
+              onSubmit={handleScheduleFollowUp}
+              className="space-y-3 border-t border-slate-200 pt-4"
+            >
+              <h4 className="text-sm font-semibold text-navy-900">
+                Schedule Follow-up
+              </h4>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Select
+                  label="Type"
+                  name="lead-followup-type"
+                  value={followUpType}
+                  options={[
+                    { value: 'call', label: 'Call' },
+                    { value: 'email', label: 'Email' },
+                    { value: 'meeting', label: 'Meeting' },
+                  ]}
+                  onChange={(event) => setFollowUpType(event.target.value)}
+                />
+                <Input
+                  label="Due Date & Time"
+                  name="lead-followup-due"
+                  type="datetime-local"
+                  required
+                  value={followUpDueAt}
+                  onChange={(event) => setFollowUpDueAt(event.target.value)}
+                />
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  type="submit"
+                  variant="accent"
+                  loading={schedulingFollowUp}
+                >
+                  Schedule Follow-up
                 </Button>
               </div>
             </form>

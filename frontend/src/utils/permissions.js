@@ -33,6 +33,13 @@ export const NAV_ITEMS = [
     description: 'Sales pipeline and stage tracking',
   },
   {
+    key: 'follow-ups',
+    label: 'Follow-ups',
+    path: '/follow-ups',
+    allowedRoles: [ROLES.ADMIN, ROLES.MANAGER, ROLES.AGENT],
+    description: 'Overdue, today and upcoming follow-ups',
+  },
+  {
     key: 'activities',
     label: 'Activities',
     path: '/activities',
