@@ -67,7 +67,17 @@ class Settings(BaseSettings):
     WORKER_RETRY_BATCH_SIZE: int = 50
     WORKER_INVOICE_REMINDER_BATCH_SIZE: int = 50
     WORKER_NOTIFICATION_BATCH_SIZE: int = 50
+    WORKER_LOCATION_CLEANUP_BATCH_SIZE: int = 1000
     WORKER_HEARTBEAT_FILE: str = "/tmp/swift_worker_heartbeat"
+
+    # Live tracking, WebSocket & public tracking settings
+    LOCATION_RETENTION_DAYS: int = Field(default=90, gt=0)
+    LOCATION_DEDUPE_SECONDS: int = Field(default=2, ge=0)
+    LOCATION_STALE_SECONDS: int = Field(default=120, gt=0)
+    PUBLIC_TRACKING_EXPIRY_DAYS: int = Field(default=7, gt=0)
+    PUBLIC_TRACKING_RATE_LIMIT_PER_MINUTE: int = Field(default=30, gt=0)
+    WS_AUTH_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, le=5.0)
+    ETA_AVERAGE_SPEED_KMH: float = Field(default=30.0, gt=0)
 
     @field_validator("GEOAPIFY_TRAFFIC_MODEL", mode="before")
     @classmethod

@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 
 import Button from "../../components/common/Button";
+import DriverLocationBanner from "../../components/driver/DriverLocationBanner";
 import { getDriverJobs } from "../../api/driverJobs";
+import { useDriverLocationSharing } from "../../hooks/useDriverLocationSharing";
 import {
   STATUS_BADGE_STYLES,
   getStatusLabel,
@@ -70,6 +72,16 @@ function DriverDashboard() {
       active = false;
     };
   }, [reloadKey]);
+
+  const activeJob =
+    jobs.find((job) => job.status === "in_transit") ||
+    jobs.find((job) => job.status === "assigned") ||
+    null;
+
+  const locationTracking = useDriverLocationSharing({
+    activeOrder: activeJob,
+    enabled: !loading,
+  });
 
   return (
     <section
@@ -149,6 +161,9 @@ function DriverDashboard() {
             </div>
           </section>
         )}
+
+        {/* DRIVER LIVE LOCATION SHARING */}
+        {!loading && <DriverLocationBanner tracking={locationTracking} />}
 
         {bannerMessage && (
           <div

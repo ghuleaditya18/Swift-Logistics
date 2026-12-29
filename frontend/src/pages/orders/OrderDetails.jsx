@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   CreditCard,
+  ExternalLink,
   FileCheck2,
   History,
   MapPin,
@@ -442,6 +443,16 @@ function OrderDetails() {
                   >
                     {copiedTracking ? <Check size={12} /> : <Copy size={12} />}
                   </button>
+                  <a
+                    href={`/track/${encodeURIComponent(order.tracking_code)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open public tracking page"
+                    title="Open public tracking page"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:text-[#3144D3]"
+                  >
+                    <ExternalLink size={12} />
+                  </a>
                 </dd>
               </div>
               <InfoRow

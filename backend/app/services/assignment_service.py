@@ -33,6 +33,7 @@ from app.services.drivers_service import (
 from app.services.notifications_service import (
     queue_order_notification_in_session,
 )
+from app.services.tracking_service import broadcast_order_status_changed
 
 
 FRESH_LOCATION_MAX_AGE = timedelta(minutes=10)
@@ -492,6 +493,18 @@ async def assign_driver(
     except Exception:
         await db.rollback()
         raise
+
+    await broadcast_order_status_changed(
+        order_id=order.id,
+        order_number=order.number,
+        tracking_code=order.tracking_code,
+        old_status=OrderStatus.PENDING.value,
+        new_status=order.status.value,
+        driver_id=order.driver_id,
+        driver_name=meta.driver_full_name or meta.driver_email.split("@", 1)[0],
+        driver_status=DriverStatus.BUSY.value,
+        event_at=now_utc,
+    )
 
     base = OrderResponse.model_validate(order).model_copy(
         update={

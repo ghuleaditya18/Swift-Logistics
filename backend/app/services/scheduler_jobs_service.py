@@ -35,6 +35,7 @@ JOB_LOCK_STALE_TRANSIT = 410002
 JOB_LOCK_FAILED_RETRY = 410003
 JOB_LOCK_INVOICE_REMINDER = 410004
 JOB_LOCK_NOTIFICATION_DISPATCH = 410005
+JOB_LOCK_LOCATION_CLEANUP = 410006
 
 MAX_RETRY_COUNT = 3
 STALE_TRANSIT_AGE = timedelta(hours=24)
@@ -708,5 +709,60 @@ async def run_notification_dispatch_job(
             "executed": True,
             "skipped_locked": False,
             **stats,
+            "duration_ms": duration_ms,
+        }
+
+
+async def run_location_history_cleanup_job(
+    session_factory: async_sessionmaker[AsyncSession] = AsyncSessionLocal,
+    *,
+    retention_days: int | None = None,
+    batch_size: int | None = None,
+    lock_engine: AsyncEngine | None = None,
+) -> dict[str, Any]:
+    """Job 6 (daily): delete location_points older than retention_days (default 90d)."""
+    from app.services.tracking_service import cleanup_expired_location_points
+
+    started = time.perf_counter()
+    job_name = "location_history_cleanup"
+    logger.info("job_start job=%s", job_name)
+
+    async with advisory_lock_session(
+        lock_id=JOB_LOCK_LOCATION_CLEANUP,
+        job_name=job_name,
+        lock_engine=lock_engine,
+    ) as acquired:
+        if not acquired:
+            logger.info(
+                "job_skipped_locked job=%s lock_id=%s",
+                job_name,
+                JOB_LOCK_LOCATION_CLEANUP,
+            )
+            return {
+                "job": job_name,
+                "executed": False,
+                "skipped_locked": True,
+                "deleted_count": 0,
+            }
+
+        async with session_factory() as db:
+            deleted_count = await cleanup_expired_location_points(
+                db,
+                retention_days=retention_days,
+                batch_size=batch_size,
+            )
+
+        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        logger.info(
+            "job_complete job=%s deleted_count=%s duration_ms=%s",
+            job_name,
+            deleted_count,
+            duration_ms,
+        )
+        return {
+            "job": job_name,
+            "executed": True,
+            "skipped_locked": False,
+            "deleted_count": deleted_count,
             "duration_ms": duration_ms,
         }

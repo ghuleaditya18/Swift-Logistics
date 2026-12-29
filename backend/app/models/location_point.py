@@ -3,6 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -17,9 +18,27 @@ class LocationPoint(TimestampMixin, Base):
     __tablename__ = "location_points"
 
     __table_args__ = (
+        CheckConstraint(
+            "lat BETWEEN -90 AND 90",
+            name="ck_location_points_latitude",
+        ),
+        CheckConstraint(
+            "lng BETWEEN -180 AND 180",
+            name="ck_location_points_longitude",
+        ),
+        CheckConstraint(
+            "NOT (lat = 0 AND lng = 0)",
+            name="ck_location_points_not_zero",
+        ),
+        CheckConstraint(
+            "accuracy IS NULL OR accuracy >= 0",
+            name="ck_location_points_accuracy",
+        ),
         Index("ix_location_points_driver_id", "driver_id"),
         Index("ix_location_points_order_id", "order_id"),
         Index("ix_location_points_recorded_at", "recorded_at"),
+        Index("ix_location_points_driver_recorded", "driver_id", "recorded_at"),
+        Index("ix_location_points_order_recorded", "order_id", "recorded_at"),
     )
 
     driver_id: Mapped[uuid.UUID] = mapped_column(

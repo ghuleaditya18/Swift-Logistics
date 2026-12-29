@@ -78,6 +78,7 @@ from app.services.pricing_service import (
     quote_order_pricing,
 )
 from app.services.settings_service import get_settings
+from app.services.tracking_service import broadcast_order_status_changed
 
 
 ORDER_SORT_COLUMNS = {
@@ -952,6 +953,9 @@ async def transition_order_status(
     driver_email: str | None = None
     driver_vehicle_type = None
     driver_vehicle_no: str | None = None
+    affected_driver_id: uuid.UUID | None = None
+    affected_driver_name: str | None = None
+    affected_driver_status: str | None = None
     assignment_mode = None
     selection_strategy = None
 
@@ -1061,6 +1065,13 @@ async def transition_order_status(
                         driver_user,
                         now_utc=now_utc,
                     )
+                    affected_driver_id = driver.id
+                    affected_driver_name = (
+                        (driver_user.full_name or driver_user.email.split("@", 1)[0])
+                        if driver_user is not None
+                        else None
+                    )
+                    affected_driver_status = driver.status.value
             order.status = OrderStatus.PENDING
             order.driver_id = None
             order.assigned_at = None
@@ -1083,6 +1094,11 @@ async def transition_order_status(
                             now_utc=now_utc,
                             is_active=True,
                         )
+                    affected_driver_id = driver.id
+                    affected_driver_name = (
+                        driver_user.full_name or driver_user.email.split("@", 1)[0]
+                    )
+                    affected_driver_status = driver.status.value
             order.status = OrderStatus.IN_TRANSIT
             order.picked_up_at = now_utc
             event_reason = payload.reason or "Order picked up and in transit."
@@ -1183,6 +1199,13 @@ async def transition_order_status(
                         driver_user,
                         now_utc=now_utc,
                     )
+                    affected_driver_id = driver.id
+                    affected_driver_name = (
+                        (driver_user.full_name or driver_user.email.split("@", 1)[0])
+                        if driver_user is not None
+                        else None
+                    )
+                    affected_driver_status = driver.status.value
 
             order.status = OrderStatus.DELIVERED
             order.delivered_at = now_utc
@@ -1208,6 +1231,13 @@ async def transition_order_status(
                         driver_user,
                         now_utc=now_utc,
                     )
+                    affected_driver_id = driver.id
+                    affected_driver_name = (
+                        (driver_user.full_name or driver_user.email.split("@", 1)[0])
+                        if driver_user is not None
+                        else None
+                    )
+                    affected_driver_status = driver.status.value
             order.status = OrderStatus.FAILED
             order.failure_reason = payload.reason
             order.failed_at = now_utc
@@ -1267,6 +1297,13 @@ async def transition_order_status(
                         driver_user,
                         now_utc=now_utc,
                     )
+                    affected_driver_id = driver.id
+                    affected_driver_name = (
+                        (driver_user.full_name or driver_user.email.split("@", 1)[0])
+                        if driver_user is not None
+                        else None
+                    )
+                    affected_driver_status = driver.status.value
             order.accepted_at = None
             order.status = OrderStatus.CANCELLED
 
@@ -1367,6 +1404,30 @@ async def transition_order_status(
         if written_proof_path is not None:
             written_proof_path.unlink(missing_ok=True)
         raise
+
+    broadcast_drv_id = affected_driver_id or order.driver_id
+    broadcast_drv_name = affected_driver_name or (
+        driver_full_name
+        or (driver_email.split("@", 1)[0] if driver_email else None)
+    )
+    broadcast_drv_status = affected_driver_status
+    if (
+        (old_status, new_status) == (OrderStatus.PENDING, OrderStatus.ASSIGNED)
+        and broadcast_drv_id is not None
+    ):
+        broadcast_drv_status = DriverStatus.BUSY.value
+
+    await broadcast_order_status_changed(
+        order_id=order.id,
+        order_number=order.number,
+        tracking_code=order.tracking_code,
+        old_status=old_status.value,
+        new_status=new_status.value,
+        driver_id=broadcast_drv_id,
+        driver_name=broadcast_drv_name,
+        driver_status=broadcast_drv_status,
+        event_at=now_utc,
+    )
 
     base = _serialize_order_row(
         order,

@@ -27,6 +27,11 @@ const Settings = lazy(() => import("./pages/settings/Settings"));
 const AuditLog = lazy(() => import("./pages/auditLog/AuditLog"));
 const DriverDashboard = lazy(() => import("./pages/driver/DriverDashboard"));
 const DriverJobDetails = lazy(() => import("./pages/driver/DriverJobDetails"));
+const DriverLocationPage = lazy(() => import("./pages/driver/DriverLocationPage"));
+const LiveMap = lazy(() => import("./pages/liveMap/LiveMap"));
+const PublicOrderTracking = lazy(
+  () => import("./pages/tracking/PublicOrderTracking"),
+);
 const DialogTest = lazy(() => import("./pages/dashboard/DialogTest"));
 
 function SessionLoadingScreen() {
@@ -135,6 +140,7 @@ function App() {
           <Suspense fallback={<SessionLoadingScreen />}>
             <Routes>
           <Route path="/login" element={<PublicOnlyLoginRoute />} />
+          <Route path="/track/:code" element={<PublicOrderTracking />} />
           <Route path="/" element={<RootRedirect />} />
 
           <Route
@@ -184,7 +190,7 @@ function App() {
               path="/live-map"
               element={
                 <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
-                  <ModulePlaceholder />
+                  <LiveMap />
                 </ProtectedRoute>
               }
             />
@@ -288,7 +294,7 @@ function App() {
               path="/location"
               element={
                 <ProtectedRoute allowedRoles={["driver"]}>
-                  <ModulePlaceholder />
+                  <DriverLocationPage />
                 </ProtectedRoute>
               }
             />

@@ -17,8 +17,10 @@ import {
 
 import Button from "../../components/common/Button";
 import Dialog from "../../components/common/Dialog";
+import DriverLocationBanner from "../../components/driver/DriverLocationBanner";
 import { TextArea } from "../../components/common/FormField";
 import ProofOfDeliveryDialog from "../../components/orders/ProofOfDeliveryDialog";
+import { useDriverLocationSharing } from "../../hooks/useDriverLocationSharing";
 import {
   STATUS_BADGE_STYLES,
   getStatusLabel,
@@ -82,6 +84,13 @@ function DriverJobDetails() {
 
   // Proof of Delivery modal
   const [podOpen, setPodOpen] = useState(false);
+
+  const locationTracking = useDriverLocationSharing({
+    activeOrder: job,
+    enabled: Boolean(
+      job && (job.status === "assigned" || job.status === "in_transit"),
+    ),
+  });
 
   const triggerReload = useCallback(() => {
     setLoading(true);
@@ -380,6 +389,9 @@ function DriverJobDetails() {
             {actionError}
           </div>
         )}
+
+        {/* LIVE LOCATION SHARING */}
+        <DriverLocationBanner tracking={locationTracking} />
 
         {/* JOB ACTIONS */}
         {(isAssigned || isInTransit) && (

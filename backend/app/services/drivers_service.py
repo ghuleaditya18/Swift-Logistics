@@ -480,4 +480,15 @@ async def update_driver(
         await db.rollback()
         raise
 
+    if old_snapshot.get("status") != new_snapshot.get("status") or (
+        old_snapshot.get("is_active") != new_snapshot.get("is_active")
+    ):
+        from app.services.tracking_service import broadcast_driver_status_changed
+
+        await broadcast_driver_status_changed(
+            driver_id=driver.id,
+            driver_name=user.full_name or user.email.split("@", 1)[0],
+            status=driver.status.value,
+        )
+
     return _serialize_driver_row(driver, user, has_active_order=has_active)

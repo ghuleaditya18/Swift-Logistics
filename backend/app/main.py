@@ -26,7 +26,11 @@ from app.api.orders import router as orders_router
 
 from app.api.settings import router as settings_router
 
+from app.api.tracking import router as tracking_router
+
 from app.api.users import router as users_router
+
+from app.api.ws import router as ws_router
 
 from app.core.database import (
     close_database_connection,
@@ -101,6 +105,13 @@ app.include_router(
     notifications_router,
     prefix="/api/v1",
 )
+
+app.include_router(
+    tracking_router,
+    prefix="/api/v1",
+)
+
+app.include_router(ws_router)
 
 
 @app.exception_handler(HTTPException)

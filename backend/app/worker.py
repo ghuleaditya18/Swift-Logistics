@@ -143,6 +143,15 @@ def build_scheduler(
             ),
         )
 
+    async def _job_location_cleanup() -> dict[str, Any] | None:
+        return await _run_isolated_job(
+            "location_history_cleanup",
+            lambda: scheduler_jobs_service.run_location_history_cleanup_job(
+                session_factory,
+                lock_engine=lock_engine or default_engine,
+            ),
+        )
+
     async def _job_heartbeat() -> None:
         _write_heartbeat()
 
@@ -181,6 +190,13 @@ def build_scheduler(
         trigger=IntervalTrigger(seconds=poll_seconds, timezone=timezone.utc),
         id="job_notification_dispatch",
         name="Notification outbox delivery worker",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _job_location_cleanup,
+        trigger=IntervalTrigger(hours=24, timezone=timezone.utc),
+        id="job_location_history_cleanup",
+        name="Location history retention cleanup (90 days, daily)",
         replace_existing=True,
     )
     scheduler.add_job(
