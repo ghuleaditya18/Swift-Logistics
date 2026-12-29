@@ -35,12 +35,12 @@ export function Table({
       <table className="w-full min-w-[680px] text-left text-sm">
         {caption && <caption className="sr-only">{caption}</caption>}
         <thead>
-          <tr className="border-b border-slate-200 bg-slate-50">
+          <tr className="border-b border-slate-200 bg-slate-100/80">
             {columns.map((column) => (
               <th
                 key={column.key}
                 scope="col"
-                className={`px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-600 bg-slate-50 ${
+                className={`px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-navy-900 bg-slate-100/80 ${
                   column.headerClassName || ''
                 }`}
               >
@@ -67,7 +67,7 @@ export function Table({
                       <th
                         key={column.key}
                         scope="row"
-                        className={`px-4 py-3.5 font-medium text-slate-900 ${
+                        className={`px-4 py-2.5 text-[13px] font-normal text-slate-900 ${
                           column.cellClassName || ''
                         }`}
                       >
@@ -78,7 +78,7 @@ export function Table({
                   return (
                     <td
                       key={column.key}
-                      className={`px-4 py-3.5 text-slate-700 ${
+                      className={`px-4 py-2.5 text-[13px] font-normal text-slate-700 ${
                         column.cellClassName || ''
                       }`}
                     >

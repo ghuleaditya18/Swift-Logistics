@@ -352,22 +352,34 @@ export function CustomersPage() {
               <Button
                 type="button"
                 variant="secondary"
+                size="sm"
                 onClick={handleExportCsv}
                 loading={exporting}
                 disabled={exporting}
+                className="px-2.5 py-1.5 text-xs"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Export CSV</span>
               </Button>
               <Link to="/customers/duplicates">
-                <Button type="button" variant="secondary">
-                  <GitMerge className="h-4 w-4" aria-hidden="true" />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="px-2.5 py-1.5 text-xs"
+                >
+                  <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Duplicates</span>
                 </Button>
               </Link>
               <Link to="/customers/import">
-                <Button type="button" variant="accent">
-                  <Upload className="h-4 w-4" aria-hidden="true" />
+                <Button
+                  type="button"
+                  variant="accent"
+                  size="sm"
+                  className="px-2.5 py-1.5 text-xs"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Import CSV</span>
                 </Button>
               </Link>
@@ -425,7 +437,7 @@ export function CustomersPage() {
       )}
 
       <search aria-label="Search and filter customers">
-        <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+        <div className="grid gap-2.5 rounded-xl border border-slate-200/90 bg-white p-3 shadow-xs sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
           <div className="sm:col-span-2 lg:col-span-4">
             <div className="relative">
               <Input

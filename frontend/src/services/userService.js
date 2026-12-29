@@ -51,3 +51,29 @@ export async function updateUserRole(userId, role) {
   })
   return response.data
 }
+
+export async function getMyProfile(options = {}) {
+  const response = await apiClient.get('/api/users/me', {
+    signal: options.signal,
+  })
+  return response.data
+}
+
+export async function updateMyProfile(payload) {
+  const response = await apiClient.patch('/api/users/me', payload)
+  return response.data
+}
+
+export async function uploadMyAvatar(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await apiClient.post('/api/users/me/avatar', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return response.data
+}
+
+export async function deleteMyAvatar() {
+  const response = await apiClient.delete('/api/users/me/avatar')
+  return response.data
+}

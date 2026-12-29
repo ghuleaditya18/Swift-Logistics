@@ -584,7 +584,7 @@ export function LeadsPage() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-end">
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/90 bg-white p-3 shadow-xs sm:flex-row sm:items-end">
         <div className="flex-1">
           <Input
             label="Search Leads"

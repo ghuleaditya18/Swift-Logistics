@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
-import { NAV_ITEMS } from '../../utils/permissions'
 import { Header } from './Header'
 import { Sidebar } from './Sidebar'
 
@@ -15,20 +14,10 @@ function getInitialCollapsedState() {
   }
 }
 
-function resolvePageTitle(pathname) {
-  const matched = NAV_ITEMS.find(
-    (item) => pathname === item.path || pathname.startsWith(`${item.path}/`)
-  )
-  return matched ? matched.label : 'CRM Workspace'
-}
-
 export function AppLayout() {
   const { user, logout, isLoggingOut } = useAuth()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(getInitialCollapsedState)
-  const location = useLocation()
-
-  const pageTitle = resolvePageTitle(location.pathname)
 
   const handleToggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -43,26 +32,24 @@ export function AppLayout() {
   }
 
   return (
-    <div className="flex min-h-dvh w-full bg-slate-50 text-slate-900">
+    <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
         user={user}
         collapsed={sidebarCollapsed}
         onToggleCollapse={handleToggleSidebar}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        onLogout={logout}
+        isLoggingOut={isLoggingOut}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Header
-          title={pageTitle}
-          user={user}
           mobileMenuOpen={mobileMenuOpen}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onLogout={logout}
-          isLoggingOut={isLoggingOut}
         />
 
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto w-full max-w-7xl">
             <Outlet />
           </div>

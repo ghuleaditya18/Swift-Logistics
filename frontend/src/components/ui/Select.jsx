@@ -23,11 +23,11 @@ export function Select({
   if (error) describedByIds.push(errorId)
 
   return (
-    <div className={`flex flex-col gap-1.5 ${className}`}>
+    <div className={`flex flex-col gap-1 ${className}`}>
       {label && (
         <label
           htmlFor={selectId}
-          className="text-sm font-medium text-slate-800 flex items-center gap-1"
+          className="text-xs font-medium text-navy-900 flex items-center gap-1"
         >
           <span>{label}</span>
           {required && (
@@ -53,10 +53,10 @@ export function Select({
           aria-describedby={
             describedByIds.length > 0 ? describedByIds.join(' ') : undefined
           }
-          className={`crm-input w-full appearance-none rounded-lg border bg-white pl-3.5 pr-9 py-2.5 text-sm text-slate-900 transition-colors disabled:bg-slate-100 disabled:text-slate-500 ${
+          className={`crm-input h-9 w-full appearance-none rounded-lg border bg-slate-100/75 pl-3 pr-8 py-1.5 text-[13px] text-slate-900 transition-all duration-150 focus:bg-white disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer ${
             error
               ? 'border-red-500 bg-red-50/40'
-              : 'border-slate-300 hover:border-slate-400'
+              : 'border-slate-200 hover:border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15'
           } ${selectClassName}`}
           {...props}
         >
@@ -67,7 +67,7 @@ export function Select({
           ))}
         </select>
         <ChevronDown
-          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+          className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500"
           aria-hidden="true"
         />
       </div>

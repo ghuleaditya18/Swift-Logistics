@@ -9,6 +9,7 @@ export function Input({
   hint,
   error,
   required = false,
+  icon: Icon = null,
   className = '',
   inputClassName = '',
   showPasswordToggle = false,
@@ -29,11 +30,11 @@ export function Input({
   if (error) describedByIds.push(errorId)
 
   return (
-    <div className={`flex flex-col gap-1.5 ${className}`}>
+    <div className={`flex flex-col gap-1 ${className}`}>
       {label && (
         <label
           htmlFor={inputId}
-          className="text-sm font-medium text-slate-800 flex items-center gap-1"
+          className="text-xs font-medium text-navy-900 flex items-center gap-1"
         >
           <span>{label}</span>
           {required && (
@@ -51,6 +52,12 @@ export function Input({
       )}
 
       <div className="relative flex items-center">
+        {Icon && (
+          <Icon
+            className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400"
+            aria-hidden="true"
+          />
+        )}
         <input
           id={inputId}
           name={name}
@@ -60,11 +67,15 @@ export function Input({
           aria-describedby={
             describedByIds.length > 0 ? describedByIds.join(' ') : undefined
           }
-          className={`crm-input w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors disabled:bg-slate-100 disabled:text-slate-500 ${
+          className={`crm-input h-9 w-full rounded-lg border bg-slate-100/75 ${
+            Icon ? 'pl-9' : 'pl-3'
+          } ${
+            isPasswordType && showPasswordToggle ? 'pr-10' : 'pr-3'
+          } py-1.5 text-[13px] text-slate-900 placeholder:text-slate-400 transition-all duration-150 focus:bg-white disabled:bg-slate-100 disabled:text-slate-500 ${
             error
               ? 'border-red-500 bg-red-50/40'
-              : 'border-slate-300 hover:border-slate-400'
-          } ${isPasswordType && showPasswordToggle ? 'pr-11' : ''} ${inputClassName}`}
+              : 'border-slate-200 hover:border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15'
+          } ${inputClassName}`}
           {...props}
         />
 

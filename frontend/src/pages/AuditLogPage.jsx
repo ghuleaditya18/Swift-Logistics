@@ -4,6 +4,7 @@ import {
   Eye,
   RotateCcw,
   ScrollText,
+  Search,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -283,12 +284,13 @@ export function AuditLogPage() {
       )}
 
       <search aria-label="Filter audit logs">
-        <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+        <div className="grid gap-2.5 rounded-xl border border-slate-200/90 bg-white p-3 shadow-xs sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
           <div className="lg:col-span-3">
             <Input
               label="User Email"
               name="audit-user-email"
               type="search"
+              icon={Search}
               placeholder="Filter by user email..."
               value={userSearchInput}
               onChange={(event) => {

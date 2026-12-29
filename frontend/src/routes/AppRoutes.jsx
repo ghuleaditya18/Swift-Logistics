@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from '../components/layout/AppLayout'
 import { ActivitiesPage } from '../pages/ActivitiesPage'
 import { AuditLogPage } from '../pages/AuditLogPage'
+import { CampaignsPage } from '../pages/CampaignsPage'
+import { ComplaintsPage } from '../pages/ComplaintsPage'
 import { CustomerDuplicatesPage } from '../pages/CustomerDuplicatesPage'
 import { CustomerImportPage } from '../pages/CustomerImportPage'
 import { CustomerProfilePage } from '../pages/CustomerProfilePage'
@@ -11,6 +13,8 @@ import { FollowUpsPage } from '../pages/FollowUpsPage'
 import { LeadsPage } from '../pages/LeadsPage'
 import { LoginPage } from '../pages/LoginPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
+import { NotificationsPage } from '../pages/NotificationsPage'
+import { ReportsPage } from '../pages/ReportsPage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { UserManagementPage } from '../pages/UserManagementPage'
 import { ROLES } from '../utils/permissions'
@@ -33,6 +37,8 @@ export function AppRoutes() {
           />
           <Route path="/leads" element={<LeadsPage />} />
           <Route path="/follow-ups" element={<FollowUpsPage />} />
+          <Route path="/complaints" element={<ComplaintsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/activities" element={<ActivitiesPage />} />
 
           <Route element={<RoleRoute allowedRoles={[ROLES.ADMIN]} />}>
@@ -44,6 +50,8 @@ export function AppRoutes() {
             element={<RoleRoute allowedRoles={[ROLES.ADMIN, ROLES.MANAGER]} />}
           >
             <Route path="/audit-logs" element={<AuditLogPage />} />
+            <Route path="/campaigns" element={<CampaignsPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
             <Route path="/customers/import" element={<CustomerImportPage />} />
             <Route
               path="/customers/duplicates"

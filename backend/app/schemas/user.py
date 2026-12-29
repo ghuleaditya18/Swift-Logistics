@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models.user import UserRole
 
@@ -73,11 +73,33 @@ class UserRoleUpdateRequest(BaseModel):
     role: UserRole
 
 
+class UserProfileUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=32)
+    designation: str | None = Field(default=None, max_length=120)
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone_digits(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if cleaned == "":
+            return None
+        if not re.fullmatch(r"\d{10}", cleaned):
+            raise ValueError("Phone number must contain exactly 10 digits")
+        return cleaned
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     email: EmailStr
+    full_name: str | None = None
+    phone: str | None = None
+    designation: str | None = None
+    avatar_url: str | None = None
     role: UserRole
     is_active: bool
     failed_login_attempts: int
