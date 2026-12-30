@@ -5,16 +5,20 @@ import math
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, union
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.audit_log import AuditLog
 from app.models.driver import Driver
 from app.models.enums import DriverStatus, OrderStatus, VehicleType
 from app.models.order import Order
+from app.models.rating import Rating
 from app.models.user import User
 from app.schemas.drivers import (
     DriverListResponse,
+    DriverPerformanceMetrics,
+    DriverPerformanceResponse,
     DriverResponse,
     DriverSummary,
     DriverUpdate,
@@ -492,3 +496,128 @@ async def update_driver(
         )
 
     return _serialize_driver_row(driver, user, has_active_order=has_active)
+
+
+async def get_driver_performance(
+    db: AsyncSession,
+    *,
+    driver_id: UUID,
+) -> DriverPerformanceResponse:
+    """Compute DR-5 performance metrics for a driver using SQL aggregation.
+
+    Failed-order attribution deduplicates by distinct order ID across:
+      1. Current orders still in `failed` status assigned to this driver.
+      2. Historical `failed -> pending` retry transitions recorded in
+         `audit_log` where `old_values.driver_id` matches this driver.
+    """
+    exists_id = await db.scalar(
+        select(Driver.id).where(Driver.id == driver_id).limit(1)
+    )
+    if exists_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Driver not found.",
+        )
+
+    driver_id_str = str(driver_id)
+
+    current_failed_q = select(Order.id.label("order_id")).where(
+        Order.driver_id == driver_id,
+        Order.status == OrderStatus.FAILED,
+    )
+    historical_failed_q = (
+        select(Order.id.label("order_id"))
+        .join(AuditLog, AuditLog.entity_id == Order.id)
+        .where(
+            AuditLog.entity_type == "order",
+            AuditLog.action == "STATUS_CHANGE",
+            AuditLog.old_values["status"].astext == OrderStatus.FAILED.value,
+            AuditLog.old_values["driver_id"].astext == driver_id_str,
+        )
+    )
+    failed_orders_subq = union(current_failed_q, historical_failed_q).subquery()
+
+    delivered_orders_sq = (
+        select(func.count(func.distinct(Order.id)))
+        .where(
+            Order.driver_id == driver_id,
+            Order.status == OrderStatus.DELIVERED,
+        )
+        .scalar_subquery()
+    )
+
+    avg_delivery_minutes_sq = (
+        select(
+            func.avg(
+                func.extract("epoch", Order.delivered_at - Order.picked_up_at)
+                / 60.0
+            )
+        )
+        .where(
+            Order.driver_id == driver_id,
+            Order.status == OrderStatus.DELIVERED,
+            Order.picked_up_at.is_not(None),
+            Order.delivered_at.is_not(None),
+            Order.delivered_at >= Order.picked_up_at,
+        )
+        .scalar_subquery()
+    )
+
+    avg_rating_sq = (
+        select(func.avg(Rating.rating))
+        .join(Order, Order.id == Rating.order_id)
+        .where(
+            Order.driver_id == driver_id,
+            Order.status == OrderStatus.DELIVERED,
+            Rating.rating.between(1, 5),
+        )
+        .scalar_subquery()
+    )
+
+    failed_count_sq = (
+        select(func.count())
+        .select_from(failed_orders_subq)
+        .scalar_subquery()
+    )
+
+    row = (
+        await db.execute(
+            select(
+                delivered_orders_sq.label("delivered_orders"),
+                avg_delivery_minutes_sq.label("avg_delivery_minutes"),
+                avg_rating_sq.label("avg_rating"),
+                failed_count_sq.label("failed_orders"),
+            )
+        )
+    ).mappings().one()
+
+    delivered_orders = int(row["delivered_orders"] or 0)
+    failed_orders = int(row["failed_orders"] or 0)
+    completed_outcomes = delivered_orders + failed_orders
+
+    success_rate = (
+        round((delivered_orders / completed_outcomes) * 100.0, 2)
+        if completed_outcomes > 0
+        else None
+    )
+    average_rating = (
+        round(float(row["avg_rating"]), 2)
+        if row["avg_rating"] is not None
+        else None
+    )
+    average_delivery_time_minutes = (
+        round(float(row["avg_delivery_minutes"]), 2)
+        if row["avg_delivery_minutes"] is not None
+        else None
+    )
+
+    return DriverPerformanceResponse(
+        driver_id=driver_id,
+        performance=DriverPerformanceMetrics(
+            delivered_orders=delivered_orders,
+            failed_orders=failed_orders,
+            success_rate=success_rate,
+            average_rating=average_rating,
+            average_delivery_time_minutes=average_delivery_time_minutes,
+        ),
+    )

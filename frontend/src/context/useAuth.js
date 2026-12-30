@@ -29,6 +29,7 @@ const ROLE_ROUTE_ALLOWLIST = {
     "/orders",
     "/orders/new",
     "/live-map",
+    "/drivers",
     "/invoices",
     "/notifications",
     "/reports",

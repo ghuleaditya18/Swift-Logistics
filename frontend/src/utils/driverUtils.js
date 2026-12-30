@@ -109,3 +109,54 @@ export function getDriverStatusBadgeClasses(status) {
   }
   return "border-slate-200 bg-slate-100 text-slate-700";
 }
+
+export function formatSuccessRate(value) {
+  if (value === null || value === undefined || value === "") {
+    return "No Data";
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return "No Data";
+  }
+  if (Number.isInteger(num)) {
+    return `${num}%`;
+  }
+  return `${num.toFixed(2).replace(/0$/, "")}%`;
+}
+
+export function formatAverageRating(value) {
+  if (value === null || value === undefined || value === "") {
+    return "Not Rated";
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 1 || num > 5) {
+    return "Not Rated";
+  }
+  return `${num.toFixed(2)} / 5`;
+}
+
+export function formatDurationMinutes(minutes) {
+  if (minutes === null || minutes === undefined || minutes === "") {
+    return "Unavailable";
+  }
+  const num = Number(minutes);
+  if (!Number.isFinite(num) || num < 0) {
+    return "Unavailable";
+  }
+  const totalSeconds = Math.round(num * 60);
+  if (totalSeconds === 0) {
+    return "0 sec";
+  }
+  if (totalSeconds < 60) {
+    return `${totalSeconds} sec`;
+  }
+  if (totalSeconds < 3600) {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return secs === 0 ? `${mins} min` : `${mins}m ${secs}s`;
+  }
+  const totalMinutes = Math.round(totalSeconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const remMins = totalMinutes % 60;
+  return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
+}

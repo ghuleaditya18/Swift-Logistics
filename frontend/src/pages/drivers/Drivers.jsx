@@ -13,6 +13,7 @@ import {
   EyeOff,
   UserX,
   UserCheck,
+  BarChart3,
 } from "lucide-react";
 
 import DataTable from "../../components/common/DataTable";
@@ -20,6 +21,7 @@ import Dialog from "../../components/common/Dialog";
 import Button from "../../components/common/Button";
 import SummaryCard from "../../components/common/SummaryCard";
 import PaginationBar from "../../components/common/PaginationBar";
+import DriverPerformanceDialog from "../../components/drivers/DriverPerformanceDialog";
 import { SelectInput, TextInput } from "../../components/common/FormField";
 import { AuthContext } from "../../context/useAuth";
 import { getDrivers, updateDriver } from "../../api/drivers";
@@ -113,6 +115,9 @@ function VerificationBadge({ verified }) {
 function Drivers() {
   const auth = useContext(AuthContext);
   const isAdmin = auth ? auth.role === "admin" : true;
+  const canViewPerformance = auth
+    ? ["admin", "dispatcher"].includes(auth.role)
+    : true;
 
   const [drivers, setDrivers] = useState([]);
   const [total, setTotal] = useState(0);
@@ -158,6 +163,9 @@ function Drivers() {
   const [pendingAccountDriver, setPendingAccountDriver] = useState(null);
   const [togglingAccount, setTogglingAccount] = useState(false);
   const [accountDialogError, setAccountDialogError] = useState("");
+
+  // Performance dialog state (DR-5)
+  const [performanceDriver, setPerformanceDriver] = useState(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -444,7 +452,7 @@ function Drivers() {
     {
       key: "full_name",
       label: "Driver",
-      width: "25%",
+      width: "24%",
       render: (_, drv) => (
         <div className="min-w-0">
           <p className="truncate font-semibold text-[#111A33]">
@@ -459,7 +467,7 @@ function Drivers() {
     {
       key: "vehicle_no",
       label: "Vehicle",
-      width: "19%",
+      width: "18%",
       render: (_, drv) => (
         <div className="min-w-0">
           <p className="font-medium text-[#111A33]">{drv.vehicle_no}</p>
@@ -472,7 +480,7 @@ function Drivers() {
     {
       key: "licence_no",
       label: "Licence Number",
-      width: "16%",
+      width: "15%",
       render: (val) => (
         <span className="font-mono text-xs text-slate-700">{val}</span>
       ),
@@ -480,7 +488,7 @@ function Drivers() {
     {
       key: "status",
       label: "Status",
-      width: "13%",
+      width: "12%",
       render: (val, drv) => (
         <div className="flex flex-col items-start gap-1">
           <DriverStatusBadge status={val} />
@@ -495,62 +503,77 @@ function Drivers() {
     {
       key: "is_verified",
       label: "Verification",
-      width: "14%",
+      width: "13%",
       render: (val) => <VerificationBadge verified={val} />,
     },
-    ...(isAdmin
+    ...(canViewPerformance || isAdmin
       ? [
           {
             key: "actions",
             label: "Actions",
-            width: "16%",
+            width: "18%",
             headerClassName: "text-right!",
             cellClassName: "text-right!",
             render: (_, drv) => (
               <div className="inline-flex items-center justify-end gap-1.5">
-                <Button
-                  size="small"
-                  variant="secondary"
-                  disabled={verifyingId === drv.id}
-                  onClick={() => handleToggleVerify(drv)}
-                  className="h-8! min-h-8! px-2.5! text-xs!"
-                >
-                  {verifyingId === drv.id
-                    ? "Saving..."
-                    : drv.is_verified
-                      ? "Unverify"
-                      : "Verify"}
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => openEditModal(drv)}
-                  aria-label={`Edit ${drv.full_name || drv.email}`}
-                  title="Edit Driver"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
-                >
-                  <Pencil size={14} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openAccountStatusDialog(drv)}
-                  aria-label={`${drv.is_active ? "Deactivate" : "Activate"} ${
-                    drv.full_name || drv.email
-                  }`}
-                  title={
-                    drv.is_active ? "Deactivate Driver" : "Activate Driver"
-                  }
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white transition ${
-                    drv.is_active
-                      ? "text-slate-600 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700"
-                      : "text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
-                  }`}
-                >
-                  {drv.is_active ? (
-                    <UserX size={14} aria-hidden="true" />
-                  ) : (
-                    <UserCheck size={14} aria-hidden="true" />
-                  )}
-                </button>
+                {canViewPerformance && (
+                  <button
+                    type="button"
+                    onClick={() => setPerformanceDriver(drv)}
+                    aria-label={`View performance for ${drv.full_name || drv.email}`}
+                    title="View Performance"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
+                  >
+                    <BarChart3 size={14} aria-hidden="true" />
+                  </button>
+                )}
+                {isAdmin && (
+                  <>
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      disabled={verifyingId === drv.id}
+                      onClick={() => handleToggleVerify(drv)}
+                      className="h-8! min-h-8! px-2.5! text-xs!"
+                    >
+                      {verifyingId === drv.id
+                        ? "Saving..."
+                        : drv.is_verified
+                          ? "Unverify"
+                          : "Verify"}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(drv)}
+                      aria-label={`Edit ${drv.full_name || drv.email}`}
+                      title="Edit Driver"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#3144D3] hover:text-[#3144D3]"
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAccountStatusDialog(drv)}
+                      aria-label={`${drv.is_active ? "Deactivate" : "Activate"} ${
+                        drv.full_name || drv.email
+                      }`}
+                      title={
+                        drv.is_active ? "Deactivate Driver" : "Activate Driver"
+                      }
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white transition ${
+                        drv.is_active
+                          ? "text-slate-600 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700"
+                          : "text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                      }`}
+                    >
+                      {drv.is_active ? (
+                        <UserX size={14} aria-hidden="true" />
+                      ) : (
+                        <UserCheck size={14} aria-hidden="true" />
+                      )}
+                    </button>
+                  </>
+                )}
               </div>
             ),
           },
@@ -763,34 +786,48 @@ function Drivers() {
                       )}
                     </div>
                   </div>
-                  {isAdmin && (
+                  {(canViewPerformance || isAdmin) && (
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        disabled={verifyingId === drv.id}
-                        onClick={() => handleToggleVerify(drv)}
-                      >
-                        {verifyingId === drv.id
-                          ? "Saving..."
-                          : drv.is_verified
-                            ? "Unverify"
-                            : "Verify"}
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        onClick={() => openEditModal(drv)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        onClick={() => openAccountStatusDialog(drv)}
-                      >
-                        {drv.is_active ? "Deactivate" : "Activate"}
-                      </Button>
+                      {canViewPerformance && (
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          onClick={() => setPerformanceDriver(drv)}
+                        >
+                          <BarChart3 size={13} aria-hidden="true" />
+                          <span>Performance</span>
+                        </Button>
+                      )}
+                      {isAdmin && (
+                        <>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={verifyingId === drv.id}
+                            onClick={() => handleToggleVerify(drv)}
+                          >
+                            {verifyingId === drv.id
+                              ? "Saving..."
+                              : drv.is_verified
+                                ? "Unverify"
+                                : "Verify"}
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            onClick={() => openEditModal(drv)}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            onClick={() => openAccountStatusDialog(drv)}
+                          >
+                            {drv.is_active ? "Deactivate" : "Activate"}
+                          </Button>
+                        </>
+                      )}
                     </div>
                   )}
                 </article>
@@ -1189,6 +1226,12 @@ function Drivers() {
           )}
         </div>
       </Dialog>
+
+      {/* Driver Performance Dialog (DR-5) */}
+      <DriverPerformanceDialog
+        driver={performanceDriver}
+        onClose={() => setPerformanceDriver(null)}
+      />
     </div>
   );
 }

@@ -7,7 +7,12 @@ from app.core.database import get_db
 from app.core.dependencies import require_roles
 from app.models.enums import DriverStatus, UserRole, VehicleType
 from app.models.user import User
-from app.schemas.drivers import DriverListResponse, DriverResponse, DriverUpdate
+from app.schemas.drivers import (
+    DriverListResponse,
+    DriverPerformanceResponse,
+    DriverResponse,
+    DriverUpdate,
+)
 from app.services import drivers_service
 from app.services.audit_service import extract_request_metadata
 
@@ -41,6 +46,18 @@ async def get_drivers(
         vehicle_type=vehicle_type,
         is_verified=is_verified,
         is_active=is_active,
+    )
+
+
+@router.get("/{driver_id}/performance", response_model=DriverPerformanceResponse)
+async def get_driver_performance(
+    driver_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(staff_required),
+):
+    return await drivers_service.get_driver_performance(
+        db=db,
+        driver_id=driver_id,
     )
 
 

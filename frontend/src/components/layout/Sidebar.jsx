@@ -70,6 +70,7 @@ const navigationByRole = {
         { label: "Orders", path: "/orders", icon: Package },
         { label: "New Order", path: "/orders/new", icon: PlusCircle },
         { label: "Live Map", path: "/live-map", icon: MapPin },
+        { label: "Drivers", path: "/drivers", icon: Truck },
       ],
     },
     {

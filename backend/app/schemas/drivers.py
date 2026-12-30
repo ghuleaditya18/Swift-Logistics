@@ -72,3 +72,16 @@ class DriverListResponse(BaseModel):
     page_size: int
     pages: int
     summary: DriverSummary
+
+
+class DriverPerformanceMetrics(BaseModel):
+    delivered_orders: int = 0
+    failed_orders: int = 0
+    success_rate: float | None = None
+    average_rating: float | None = None
+    average_delivery_time_minutes: float | None = None
+
+
+class DriverPerformanceResponse(BaseModel):
+    driver_id: UUID
+    performance: DriverPerformanceMetrics

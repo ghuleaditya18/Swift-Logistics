@@ -216,7 +216,7 @@ function App() {
             <Route
               path="/drivers"
               element={
-                <ProtectedRoute allowedRoles={["admin"]}>
+                <ProtectedRoute allowedRoles={["admin", "dispatcher"]}>
                   <Drivers />
                 </ProtectedRoute>
               }
