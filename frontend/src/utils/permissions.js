@@ -47,6 +47,13 @@ export const NAV_ITEMS = [
     description: 'SLA tracking, comments and attachments',
   },
   {
+    key: 'ai-classification',
+    label: 'AI Classification',
+    path: '/ai-classification',
+    allowedRoles: [ROLES.ADMIN, ROLES.MANAGER, ROLES.AGENT],
+    description: 'Smart complaint categorization preview',
+  },
+  {
     key: 'notifications',
     label: 'Notifications',
     path: '/notifications',

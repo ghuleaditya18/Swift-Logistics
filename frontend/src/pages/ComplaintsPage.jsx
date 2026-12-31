@@ -1,15 +1,18 @@
 import {
   AlertTriangle,
+  BrainCircuit,
   Download,
   Paperclip,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Button,
   ConfirmDialog,
@@ -23,6 +26,7 @@ import {
 } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
 import { useDebounce } from '../hooks/useDebounce'
+import { classifyComplaintAi } from '../services/aiService'
 import {
   addComplaintComment,
   createComplaint,
@@ -100,6 +104,31 @@ export function ComplaintsPage() {
   })
   const [creating, setCreating] = useState(false)
   const [pendingFiles, setPendingFiles] = useState([])
+  const [aiSuggestion, setAiSuggestion] = useState(null)
+  const [classifying, setClassifying] = useState(false)
+  const [classifyError, setClassifyError] = useState(null)
+
+  const handleClassifyWithAi = async () => {
+    if (!form.description || form.description.trim().length < 3) {
+      setClassifyError('Enter a complaint description first (min 3 characters).')
+      return
+    }
+    setClassifying(true)
+    setClassifyError(null)
+    try {
+      const res = await classifyComplaintAi({
+        title: form.category,
+        description: form.description.trim(),
+      })
+      setAiSuggestion(res)
+    } catch (error) {
+      setClassifyError(
+        extractApiError(error, 'Unable to classify complaint with AI.')
+      )
+    } finally {
+      setClassifying(false)
+    }
+  }
 
   const [detail, setDetail] = useState(null)
   const [commentText, setCommentText] = useState('')
@@ -185,6 +214,8 @@ export function ComplaintsPage() {
       }
       setCreateOpen(false)
       setPendingFiles([])
+      setAiSuggestion(null)
+      setClassifyError(null)
       setForm({
         customer_id: '',
         order_number: '',
@@ -354,6 +385,12 @@ export function ComplaintsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link to="/ai-classification">
+            <Button type="button" variant="secondary" size="sm">
+              <BrainCircuit className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>AI Classification</span>
+            </Button>
+          </Link>
           {canRunSla && (
             <Button
               type="button"
@@ -464,6 +501,59 @@ export function ComplaintsPage() {
             value={form.description}
             onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
           />
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-navy-900">
+                AI Classification Assistant
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={classifying}
+                onClick={handleClassifyWithAi}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
+                <span>Classify with AI</span>
+              </Button>
+            </div>
+            {classifyError && (
+              <p className="text-xs text-rose-600">{classifyError}</p>
+            )}
+            {aiSuggestion && (
+              <div className="space-y-1.5 rounded-md border border-orange-200 bg-orange-50/50 p-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-navy-900">
+                    {aiSuggestion.suggested_category} ·{' '}
+                    <span className="uppercase text-orange-700">
+                      {aiSuggestion.suggested_urgency}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {Math.round(aiSuggestion.confidence * 100)}% confidence
+                    {aiSuggestion.is_mock ? ' · Mock' : ''}
+                  </span>
+                </div>
+                <p className="text-slate-700">{aiSuggestion.reason}</p>
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        category: aiSuggestion.suggested_category,
+                        urgency: aiSuggestion.suggested_urgency,
+                      }))
+                    }
+                  >
+                    Apply Suggestion
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
           <div className="space-y-2">
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-navy-900 hover:bg-slate-100 cursor-pointer">
               <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />

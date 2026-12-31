@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { AiAssistantPanel } from '../ai/AiAssistantPanel'
 import { Header } from './Header'
 import { Sidebar } from './Sidebar'
 
@@ -55,6 +56,8 @@ export function AppLayout() {
           </div>
         </main>
       </div>
+
+      <AiAssistantPanel />
     </div>
   )
 }

@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from app.api.ai import router as ai_router
 from app.api.audit_logs import router as audit_logs_router
 from app.api.auth import router as auth_router
 from app.api.campaigns import router as campaigns_router
@@ -83,6 +84,7 @@ app.include_router(notifications_router)
 app.include_router(complaints_router)
 app.include_router(campaigns_router)
 app.include_router(reports_router)
+app.include_router(ai_router)
 
 
 @app.get("/")

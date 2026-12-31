@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from '../components/layout/AppLayout'
 import { ActivitiesPage } from '../pages/ActivitiesPage'
+import { AiClassificationPage } from '../pages/AiClassificationPage'
 import { AuditLogPage } from '../pages/AuditLogPage'
 import { CampaignsPage } from '../pages/CampaignsPage'
 import { ComplaintsPage } from '../pages/ComplaintsPage'
@@ -38,6 +39,10 @@ export function AppRoutes() {
           <Route path="/leads" element={<LeadsPage />} />
           <Route path="/follow-ups" element={<FollowUpsPage />} />
           <Route path="/complaints" element={<ComplaintsPage />} />
+          <Route
+            path="/ai-classification"
+            element={<AiClassificationPage />}
+          />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/activities" element={<ActivitiesPage />} />
 

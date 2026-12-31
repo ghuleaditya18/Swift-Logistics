@@ -7,6 +7,7 @@ import {
   GitMerge,
   RotateCcw,
   Search,
+  Sparkles,
   Upload,
   Users,
 } from 'lucide-react'
@@ -23,6 +24,7 @@ import {
 } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
 import { useDebounce } from '../hooks/useDebounce'
+import { naturalLanguageCustomerSearch } from '../services/aiService'
 import { exportCustomersCsv, listCustomers } from '../services/customerService'
 import { extractApiError, formatDateTime } from '../utils/formatters'
 import { ROLES } from '../utils/permissions'
@@ -105,6 +107,48 @@ export function CustomersPage() {
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [errorMessage, setErrorMessage] = useState(null)
+
+  const [nlQuery, setNlQuery] = useState('')
+  const [nlLoading, setNlLoading] = useState(false)
+  const [nlNotice, setNlNotice] = useState(null)
+
+  const handleNaturalSearch = async (event) => {
+    event.preventDefault()
+    if (!nlQuery.trim()) return
+    setNlLoading(true)
+    setNlNotice(null)
+    setErrorMessage(null)
+    try {
+      const res = await naturalLanguageCustomerSearch({
+        query: nlQuery.trim(),
+        page: 1,
+        pageSize,
+      })
+      const f = res.filters || {}
+      setSearchInput(f.q || '')
+      setStatusFilter(f.status || 'all')
+      setPriorityFilter(f.priority || 'all')
+      setTagInput(f.tag || '')
+      setOwnerInput(f.owner || '')
+      setContactedBefore(f.contacted_before || '')
+      setPage(1)
+      applyResult(res.results)
+      const activePairs = Object.entries(f)
+        .filter(([, v]) => v !== null && v !== undefined && v !== '')
+        .map(([k, v]) => `${k}: ${v}`)
+      setNlNotice(
+        activePairs.length > 0
+          ? `Applied AI filters — ${activePairs.join(', ')}${res.is_mock ? ' (Mock)' : ''}`
+          : 'No specific filters detected; showing matching customers.'
+      )
+    } catch (error) {
+      setErrorMessage(
+        extractApiError(error, 'Unable to run AI natural language search.')
+      )
+    } finally {
+      setNlLoading(false)
+    }
+  }
 
   const handleExportCsv = async () => {
     setExporting(true)
@@ -434,6 +478,37 @@ export function CustomersPage() {
           onRetry={reloadCustomers}
           onDismiss={() => setErrorMessage(null)}
         />
+      )}
+
+      <form
+        onSubmit={handleNaturalSearch}
+        className="flex flex-col gap-2 rounded-xl border border-slate-200/90 bg-white p-3 shadow-xs sm:flex-row sm:items-end"
+      >
+        <div className="flex-1">
+          <Input
+            label="AI Natural Language Search"
+            name="customer-nl-search"
+            icon={Sparkles}
+            placeholder='Try: "VIP customers not contacted for 30 days"'
+            value={nlQuery}
+            onChange={(event) => setNlQuery(event.target.value)}
+          />
+        </div>
+        <Button
+          type="submit"
+          variant="accent"
+          size="sm"
+          loading={nlLoading}
+          disabled={!nlQuery.trim() || nlLoading}
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Ask AI</span>
+        </Button>
+      </form>
+      {nlNotice && (
+        <div className="rounded-lg border border-orange-200 bg-orange-50/70 px-3.5 py-2 text-xs font-medium text-navy-900">
+          {nlNotice}
+        </div>
       )}
 
       <search aria-label="Search and filter customers">

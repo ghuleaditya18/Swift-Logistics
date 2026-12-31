@@ -12,6 +12,7 @@ import {
   Phone,
   Plus,
   ShoppingBag,
+  Sparkles,
   StickyNote,
   Trash2,
 } from 'lucide-react'
@@ -32,6 +33,12 @@ import {
   StatusBadge,
 } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
+import {
+  confirmAiFollowUp,
+  getCustomerAiSummary,
+  rejectAiFollowUp,
+  suggestNextFollowUp,
+} from '../services/aiService'
 import {
   createCustomerActivity,
   eraseCustomer,
@@ -99,6 +106,94 @@ export function CustomerProfilePage() {
   const [eraseOpen, setEraseOpen] = useState(false)
   const [erasing, setErasing] = useState(false)
   const [eraseError, setEraseError] = useState(null)
+
+  const [aiSummary, setAiSummary] = useState(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState(null)
+
+  const [fuSuggestion, setFuSuggestion] = useState(null)
+  const [fuLoading, setFuLoading] = useState(false)
+  const [fuType, setFuType] = useState('call')
+  const [fuDueAt, setFuDueAt] = useState('')
+  const [fuMessage, setFuMessage] = useState(null)
+  const [fuConfirming, setFuConfirming] = useState(false)
+
+  const handleSuggestFollowUp = async () => {
+    if (!customerId) return
+    setFuLoading(true)
+    setFuMessage(null)
+    try {
+      const data = await suggestNextFollowUp(customerId)
+      setFuSuggestion(data)
+      setFuType(data.type)
+      setFuDueAt(data.due_at ? data.due_at.slice(0, 16) : '')
+    } catch (error) {
+      setFuMessage({
+        type: 'error',
+        text: extractApiError(error, 'Unable to suggest next follow-up.'),
+      })
+    } finally {
+      setFuLoading(false)
+    }
+  }
+
+  const handleConfirmAiFollowUp = async () => {
+    if (!fuSuggestion) return
+    setFuConfirming(true)
+    setFuMessage(null)
+    try {
+      await confirmAiFollowUp(fuSuggestion.action_id, {
+        type: fuType,
+        due_at: fuDueAt ? new Date(fuDueAt).toISOString() : undefined,
+      })
+      setFuSuggestion(null)
+      setFuMessage({
+        type: 'success',
+        text: 'Follow-up confirmed and scheduled.',
+      })
+      await reloadProfile()
+    } catch (error) {
+      setFuMessage({
+        type: 'error',
+        text: extractApiError(error, 'Failed to confirm follow-up.'),
+      })
+    } finally {
+      setFuConfirming(false)
+    }
+  }
+
+  const handleRejectAiFollowUp = async () => {
+    if (!fuSuggestion) return
+    setFuConfirming(true)
+    try {
+      await rejectAiFollowUp(fuSuggestion.action_id)
+      setFuSuggestion(null)
+      setFuMessage({ type: 'success', text: 'Suggestion rejected.' })
+    } catch (error) {
+      setFuMessage({
+        type: 'error',
+        text: extractApiError(error, 'Failed to reject suggestion.'),
+      })
+    } finally {
+      setFuConfirming(false)
+    }
+  }
+
+  const handleGenerateAiSummary = async () => {
+    if (!customerId) return
+    setAiLoading(true)
+    setAiError(null)
+    try {
+      const data = await getCustomerAiSummary(customerId)
+      setAiSummary(data)
+    } catch (error) {
+      setAiError(
+        extractApiError(error, 'Unable to generate AI customer summary.')
+      )
+    } finally {
+      setAiLoading(false)
+    }
+  }
 
   const handleConfirmErase = async () => {
     if (!profile?.customer) return
@@ -340,6 +435,198 @@ export function CustomerProfilePage() {
           {eraseError && (
             <ErrorMessage title="Erase Failed" message={eraseError} />
           )}
+
+          {/* AI-1 Customer Summary Card */}
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-orange-600" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-navy-900">
+                  AI Customer Summary
+                </h3>
+                {aiSummary?.is_mock && (
+                  <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">
+                    Mock Preview
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={aiLoading}
+                onClick={handleGenerateAiSummary}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{aiSummary ? 'Refresh Summary' : 'Generate Summary'}</span>
+              </Button>
+            </div>
+
+            {aiError && (
+              <div className="mt-3">
+                <ErrorMessage title="Summary Unavailable" message={aiError} />
+              </div>
+            )}
+
+            {!aiSummary && !aiLoading && !aiError && (
+              <p className="mt-2 text-xs text-slate-500">
+                Generate a concise, evidence-based summary of recent contact, open
+                complaints, overdue follow-ups, and risk level.
+              </p>
+            )}
+
+            {aiSummary && (
+              <div className="mt-3 space-y-2.5 text-xs text-slate-700">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg bg-slate-50 p-2.5">
+                    <p className="font-semibold text-navy-900">Overview</p>
+                    <p className="mt-0.5">{aiSummary.overview}</p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2.5">
+                    <p className="font-semibold text-navy-900">Recent Contact</p>
+                    <p className="mt-0.5">{aiSummary.recent_contact}</p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2.5">
+                    <p className="font-semibold text-navy-900">Open Issues</p>
+                    <p className="mt-0.5">{aiSummary.open_issues}</p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2.5">
+                    <p className="font-semibold text-navy-900">
+                      Pending / Overdue Follow-ups
+                    </p>
+                    <p className="mt-0.5">{aiSummary.pending_follow_ups}</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                  <div>
+                    <span className="font-semibold text-navy-900">Risk: </span>
+                    <span
+                      className={`font-semibold uppercase ${
+                        aiSummary.risk?.level === 'high'
+                          ? 'text-rose-600'
+                          : aiSummary.risk?.level === 'medium'
+                            ? 'text-amber-600'
+                            : 'text-emerald-700'
+                      }`}
+                    >
+                      {aiSummary.risk?.level}
+                    </span>
+                    <span className="ml-1.5 text-slate-600">
+                      — {aiSummary.risk?.reason}
+                    </span>
+                  </div>
+                </div>
+
+                {aiSummary.sources?.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="font-semibold text-slate-500">Sources:</span>
+                    {aiSummary.sources.map((src) => (
+                      <Link
+                        key={`${src.type}-${src.id}`}
+                        to={src.path}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-navy-900 hover:border-orange-400 hover:text-orange-700"
+                      >
+                        {src.label}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+
+          {/* AI-2 Suggested Next Follow-up Card */}
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-orange-600" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-navy-900">
+                  AI Suggested Next Follow-up
+                </h3>
+                {fuSuggestion?.is_mock && (
+                  <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">
+                    Mock Preview
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={fuLoading}
+                onClick={handleSuggestFollowUp}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Suggest Next Follow-up</span>
+              </Button>
+            </div>
+
+            {fuMessage && (
+              <div
+                className={`mt-2.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+                  fuMessage.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-rose-200 bg-rose-50 text-rose-700'
+                }`}
+              >
+                {fuMessage.text}
+              </div>
+            )}
+
+            {fuSuggestion && (
+              <div className="mt-3 space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                <p className="text-slate-700">
+                  <strong className="text-navy-900">Reason:</strong>{' '}
+                  {fuSuggestion.reason}
+                </p>
+                <p className="rounded border border-slate-200 bg-white p-2 text-slate-700">
+                  <strong className="text-navy-900">Draft message:</strong>{' '}
+                  {fuSuggestion.draft_message}
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Select
+                    label="Type"
+                    name="ai-fu-type"
+                    value={fuType}
+                    options={[
+                      { value: 'call', label: 'Call' },
+                      { value: 'email', label: 'Email' },
+                      { value: 'meeting', label: 'Meeting' },
+                    ]}
+                    onChange={(e) => setFuType(e.target.value)}
+                  />
+                  <Input
+                    label="Recommended Date & Time"
+                    name="ai-fu-due"
+                    type="datetime-local"
+                    value={fuDueAt}
+                    onChange={(e) => setFuDueAt(e.target.value)}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={fuConfirming}
+                    onClick={handleRejectAiFollowUp}
+                  >
+                    Reject
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    loading={fuConfirming}
+                    onClick={handleConfirmAiFollowUp}
+                  >
+                    Confirm &amp; Schedule
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -689,6 +976,98 @@ export function CustomerProfilePage() {
                   >
                     Next
                     <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+
+          {/* AI-2 Suggested Next Follow-up Card */}
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-orange-600" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-navy-900">
+                  AI Suggested Next Follow-up
+                </h3>
+                {fuSuggestion?.is_mock && (
+                  <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">
+                    Mock Preview
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={fuLoading}
+                onClick={handleSuggestFollowUp}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Suggest Next Follow-up</span>
+              </Button>
+            </div>
+
+            {fuMessage && (
+              <div
+                className={`mt-2.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+                  fuMessage.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-rose-200 bg-rose-50 text-rose-700'
+                }`}
+              >
+                {fuMessage.text}
+              </div>
+            )}
+
+            {fuSuggestion && (
+              <div className="mt-3 space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                <p className="text-slate-700">
+                  <strong className="text-navy-900">Reason:</strong>{' '}
+                  {fuSuggestion.reason}
+                </p>
+                <p className="rounded border border-slate-200 bg-white p-2 text-slate-700">
+                  <strong className="text-navy-900">Draft message:</strong>{' '}
+                  {fuSuggestion.draft_message}
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Select
+                    label="Type"
+                    name="ai-fu-type"
+                    value={fuType}
+                    options={[
+                      { value: 'call', label: 'Call' },
+                      { value: 'email', label: 'Email' },
+                      { value: 'meeting', label: 'Meeting' },
+                    ]}
+                    onChange={(e) => setFuType(e.target.value)}
+                  />
+                  <Input
+                    label="Recommended Date & Time"
+                    name="ai-fu-due"
+                    type="datetime-local"
+                    value={fuDueAt}
+                    onChange={(e) => setFuDueAt(e.target.value)}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={fuConfirming}
+                    onClick={handleRejectAiFollowUp}
+                  >
+                    Reject
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    loading={fuConfirming}
+                    onClick={handleConfirmAiFollowUp}
+                  >
+                    Confirm &amp; Schedule
                   </Button>
                 </div>
               </div>
